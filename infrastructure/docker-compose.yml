@@ -19,10 +19,11 @@ services:
     ports:
       - "6379:6379"
 
-  backend:
-    image: python:3.11-slim
+backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
     container_name: autobid_backend
-    working_dir: /app
     volumes:
       - ../backend:/app
     ports:
