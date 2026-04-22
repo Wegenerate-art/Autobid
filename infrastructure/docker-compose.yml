@@ -79,5 +79,15 @@ services:
     depends_on:
       - backend
 
+   uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: autobid_uptime
+    restart: always
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime-kuma-data:/app/data
+      
 volumes:
   postgres_data:
+  uptime-kuma-data:
