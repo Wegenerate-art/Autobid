@@ -32,6 +32,7 @@ services:
     environment:
       DATABASE_URL: postgresql://autobid_user:autobid_pass@postgres:5432/autobid
       REDIS_URL: redis://redis:6379
+      ANTHROPIC_API_KEY: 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
 
   frontend:
     image: node:20-alpine
