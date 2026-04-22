@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.database import engine, Base
 from app import models
-from app.api import tenders, scraper
+from app.api import tenders, scraper, customers, ai
 
 models.Base.metadata.create_all(bind=engine)
 
@@ -22,6 +22,8 @@ app.add_middleware(
 
 app.include_router(tenders.router)
 app.include_router(scraper.router)
+app.include_router(customers.router)
+app.include_router(ai.router)
 
 @app.get("/")
 async def root():
