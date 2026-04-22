@@ -10,7 +10,7 @@ class BundScraper(BaseScraper):
     portal_id = "bund"
     portal_name = "service.bund.de (Federal Tenders)"
     base_url = "https://www.service.bund.de"
-    rss_url = "https://www.service.bund.de/Content/DE/Ausschreibungen/Suche/Formular.html?nn=4641918&view=processForm&input_=4641948&pageLocale=de&templateQueryString=&selectedCategories=&rss=true"
+    rss_url = "https://www.service.bund.de/Content/Globals/Functions/RSSFeed/RSSGenerator_Ausschreibungen.xml"
 
     async def fetch_new_tenders(self, since: datetime) -> List[TenderRaw]:
         headers = {"User-Agent": "AutoBid/1.0 (tender aggregator)"}
