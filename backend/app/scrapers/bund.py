@@ -15,11 +15,24 @@ class BundScraper(BaseScraper):
     async def fetch_new_tenders(self, since: datetime) -> List[TenderRaw]:
         headers = {"User-Agent": "AutoBid/1.0 (tender aggregator)"}
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             response = await client.get(self.rss_url, headers=headers)
             response.raise_for_status()
 
-        root = ET.fromstring(response.text)
+        content_type = response.headers.get("content-type", "")
+        if "html" in content_type or response.text.strip().startswith("<!"):
+            print(f"[BundScraper] Warning: received HTML instead of RSS. Status: {response.status_code}")
+            print(f"[BundScraper] Content-Type: {content_type}")
+            print(f"[BundScraper] Response preview: {response.text[:300]}")
+            return []
+
+        try:
+            root = ET.fromstring(response.text)
+        except ET.ParseError as e:
+            print(f"[BundScraper] XML parse error: {e}")
+            print(f"[BundScraper] Response preview: {response.text[:300]}")
+            return []
+
         channel = root.find("channel")
         items = channel.findall("item") if channel else []
 
@@ -31,7 +44,6 @@ class BundScraper(BaseScraper):
             pub_date_str = item.findtext("pubDate", "").strip()
             description = item.findtext("description", "").strip()
 
-            pub_date = None
             if pub_date_str:
                 try:
                     pub_date = datetime.strptime(pub_date_str, "%a, %d %b %Y %H:%M:%S %z")
