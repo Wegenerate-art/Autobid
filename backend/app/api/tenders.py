@@ -35,3 +35,20 @@ def create_tender(tender: TenderCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_tender)
     return {"id": str(db_tender.id), "title": db_tender.title, "status": db_tender.status}
+
+@router.get("/tenders/{tender_id}")
+def get_tender(tender_id: str, db: Session = Depends(get_db)):
+    tender = db.query(models.Tender).filter(
+        models.Tender.id == tender_id
+    ).first()
+    if not tender:
+        raise HTTPException(status_code=404, detail="Tender not found")
+    return {
+        "id": str(tender.id),
+        "external_id": tender.external_id,
+        "title": tender.title,
+        "vergabestelle": tender.vergabestelle,
+        "status": tender.status,
+        "url": tender.url,
+        "created_at": str(tender.created_at)
+    }
