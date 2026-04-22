@@ -34,6 +34,40 @@ services:
       REDIS_URL: redis://redis:6379
       ANTHROPIC_API_KEY: ANTHROPIC_API_KEY_REMOVED
 
+  celery_worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: autobid_celery_worker
+    volumes:
+      - ../backend:/app
+    depends_on:
+      - postgres
+      - redis
+      - backend
+    environment:
+      DATABASE_URL: postgresql://autobid_user:autobid_pass@postgres:5432/autobid
+      REDIS_URL: redis://redis:6379
+      ANTHROPIC_API_KEY: ANTHROPIC_API_KEY_REMOVED
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+
+  celery_beat:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: autobid_celery_beat
+    volumes:
+      - ../backend:/app
+    depends_on:
+      - postgres
+      - redis
+      - backend
+    environment:
+      DATABASE_URL: postgresql://autobid_user:autobid_pass@postgres:5432/autobid
+      REDIS_URL: redis://redis:6379
+      ANTHROPIC_API_KEY: ANTHROPIC_API_KEY_REMOVED
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+
   frontend:
     image: node:20-alpine
     container_name: autobid_frontend

@@ -1,0 +1,21 @@
+from celery import Celery
+from celery.schedules import crontab
+import os
+
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
+
+celery_app = Celery(
+    "autobid",
+    broker=REDIS_URL,
+    backend=REDIS_URL,
+    include=["app.tasks.tasks"]
+)
+
+celery_app.conf.beat_schedule = {
+    "scrape-ted-daily": {
+        "task": "app.tasks.tasks.run_ted_scraper",
+        "schedule": crontab(hour=6, minute=0),  # Every day at 6:00 AM
+    },
+}
+
+celery_app.conf.timezone = "Europe/Berlin"
