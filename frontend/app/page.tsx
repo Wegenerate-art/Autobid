@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { UserButton } from "@clerk/nextjs";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 type Tender = {
   id: string;
@@ -35,7 +38,7 @@ export default function Home() {
   const [analysisLoading, setAnalysisLoading] = useState(false);
 
   useEffect(() => {
-    fetch("http://localhost:8000/tenders")
+    fetch(`${API}/tenders`)
       .then((res) => res.json())
       .then((data) => {
         setTenders(data.tenders);
@@ -46,7 +49,7 @@ export default function Home() {
   const openDetail = (id: string) => {
     setDetailLoading(true);
     setAnalysis(null);
-    fetch(`http://localhost:8000/tenders/${id}`)
+    fetch(`${API}/tenders/${id}`)
       .then((res) => res.json())
       .then((data) => {
         setSelected(data);
@@ -57,7 +60,7 @@ export default function Home() {
   const runAnalysis = () => {
     if (!selected) return;
     setAnalysisLoading(true);
-    fetch(`http://localhost:8000/ai/analyse/${selected.id}`, { method: "POST" })
+    fetch(`${API}/ai/analyse/${selected.id}`, { method: "POST" })
       .then((res) => res.json())
       .then((data) => {
         setAnalysis(data);
@@ -89,11 +92,13 @@ export default function Home() {
           <h1 className="text-xl font-bold text-gray-900">AutoBid</h1>
           <p className="text-sm text-gray-500">Public Tender Dashboard</p>
         </div>
-        <span className="text-sm text-gray-400">{tenders.length} tenders loaded</span>
+        <div className="flex items-center gap-4">
+          <span className="text-sm text-gray-400">{tenders.length} tenders loaded</span>
+          <UserButton afterSignOutUrl="/sign-in" />
+        </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-8 py-8 flex gap-6">
-        {/* Tender List */}
         <div className="w-1/2">
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
             Latest Tenders
@@ -120,12 +125,10 @@ export default function Home() {
           )}
         </div>
 
-        {/* Tender Detail + Analysis */}
         <div className="w-1/2 flex flex-col gap-4">
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">
             Tender Detail
           </h2>
-
           <div className="bg-white border border-gray-200 rounded-lg p-5">
             {detailLoading ? (
               <p className="text-gray-400 text-sm">Loading detail...</p>
@@ -156,7 +159,6 @@ export default function Home() {
             )}
           </div>
 
-          {/* AI Analysis Result */}
           {analysis && (
             <div className="bg-white border border-gray-200 rounded-lg p-5">
               <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
