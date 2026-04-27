@@ -2,6 +2,8 @@ from app.tasks.celery_app import celery_app
 from app.database import SessionLocal
 from app import models
 from app.scrapers.ted import TEDScraper
+from app.services.digest import send_daily_digest
+from app.services.self_healing import write_repair_packet
 from datetime import datetime, timedelta
 import asyncio
 import logging
@@ -35,6 +37,9 @@ def run_ted_scraper():
                 portal_id=tender.portal_id,
                 title=tender.title,
                 vergabestelle=tender.vergabestelle,
+                cpv_code=tender.cpv_code,
+                volumen_eur=tender.volumen_eur,
+                deadline=tender.deadline,
                 url=tender.url,
                 raw_data=tender.raw_data
             )
@@ -46,6 +51,24 @@ def run_ted_scraper():
         return {"saved": saved, "skipped": skipped}
     except Exception as e:
         logger.error(f"Scraper failed: {e}")
+        write_repair_packet(
+            "scraper-ted",
+            str(e),
+            {"portal_id": "ted", "since": since.isoformat()},
+        )
         raise
+    finally:
+        db.close()
+
+
+@celery_app.task
+def send_daily_digest_task():
+    logger.info("Starting scheduled digest send...")
+    db = SessionLocal()
+    try:
+        result = send_daily_digest(db)
+        if result.get("status") == "failed":
+            write_repair_packet("daily-digest", result.get("error", "unknown digest failure"), result)
+        return result
     finally:
         db.close()

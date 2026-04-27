@@ -1,0 +1,7 @@
+{
+  "defaultApiUrl": "http://localhost:8000",
+  "tenantApiUrls": {
+    "customer-a.autobid.example": "https://api.customer-a.example",
+    "customer-b.autobid.example": "https://api.customer-b.example"
+  }
+}

@@ -2,15 +2,38 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app import models
-import httpx
-import os
+import json
+from uuid import UUID
+from app.services.claude import call_claude_text
 
 router = APIRouter()
 
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+def validate_analysis_payload(payload):
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=502, detail="Claude API returned invalid analysis JSON")
+
+    required_fields = ("match_score", "summary", "recommendation", "reasoning")
+    if any(field not in payload for field in required_fields):
+        raise HTTPException(status_code=502, detail="Claude API returned incomplete analysis JSON")
+
+    try:
+        match_score = int(payload["match_score"])
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Claude API returned invalid match score") from exc
+
+    if match_score < 0 or match_score > 100:
+        raise HTTPException(status_code=502, detail="Claude API returned match score outside 0-100")
+
+    return {
+        "match_score": match_score,
+        "summary": str(payload["summary"]),
+        "recommendation": str(payload["recommendation"]),
+        "reasoning": str(payload["reasoning"]),
+    }
+
 
 @router.post("/ai/analyse/{tender_id}")
-async def analyse_tender(tender_id: str, db: Session = Depends(get_db)):
+async def analyse_tender(tender_id: UUID, db: Session = Depends(get_db)):
     # Load tender
     tender = db.query(models.Tender).filter(
         models.Tender.id == tender_id
@@ -55,35 +78,23 @@ Respond in this exact JSON format:
   "reasoning": "<one sentence>"
 }}"""
 
-    # Call Claude API
-    async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={
-                "x-api-key": ANTHROPIC_API_KEY,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json"
-            },
-            json={
-                "model": "claude-sonnet-4-20250514",
-                "max_tokens": 500,
-                "messages": [{"role": "user", "content": prompt}]
-            }
-        )
-        response.raise_for_status()
-        result = response.json()
-
     # Parse Claude's response
-    import json
-    text = result["content"][0]["text"]
-    analysis = json.loads(text)
+    try:
+        text = await call_claude_text(prompt, max_tokens=500)
+        analysis = validate_analysis_payload(json.loads(text))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=502, detail="Claude API returned invalid analysis JSON") from exc
 
     # Save match score to tender
     tender.match_score = analysis["match_score"]
+    tender.parsed_data = {
+        **(tender.parsed_data or {}),
+        "analysis": analysis,
+    }
     db.commit()
 
     return {
-        "tender_id": tender_id,
+        "tender_id": str(tender_id),
         "tender_title": tender.title,
         "customer": customer.name,
         "match_score": analysis["match_score"],
