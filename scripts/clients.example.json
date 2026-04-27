@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Demo Customer",
+    "host": "autobid@example-vps",
+    "app_dir": "/opt/autobid",
+    "app_url": "https://demo.autobid.example",
+    "health_url": "https://demo.autobid.example/health",
+    "uptime_url": "https://uptime.autobid.example/status/demo"
+  }
+]

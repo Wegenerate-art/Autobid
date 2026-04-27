@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Numeric, Text, TIMESTAMP, ARRAY
+from sqlalchemy import Column, ForeignKey, Integer, Numeric, Text, TIMESTAMP, ARRAY
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -43,10 +43,34 @@ class Bid(Base):
     __tablename__ = "bid"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tender_id = Column(UUID(as_uuid=True))
+    tender_id = Column(UUID(as_uuid=True), ForeignKey("tender.id", ondelete="CASCADE"), nullable=False)
     status = Column(Text, default="draft")
+    generated_text = Column(Text)
     pdf_path = Column(Text)
     docx_path = Column(Text)
+    docx_filename = Column(Text)
     kalkulation = Column(JSONB)
+    submitted_at = Column(TIMESTAMP(timezone=True))
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+class Digest(Base):
+    __tablename__ = "digest"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sent_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    tender_count = Column(Integer, default=0)
+    top_tenders = Column(ARRAY(UUID(as_uuid=True)))
+    status = Column(Text, default="pending")
+    error = Column(Text)
+
+class SubmissionJob(Base):
+    __tablename__ = "submission_job"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tender_id = Column(UUID(as_uuid=True), ForeignKey("tender.id", ondelete="CASCADE"), nullable=False)
+    bid_id = Column(UUID(as_uuid=True), ForeignKey("bid.id", ondelete="CASCADE"), nullable=False)
+    mode = Column(Text, default="dry_run")
+    status = Column(Text, default="pending")
+    logs = Column(JSONB)
     submitted_at = Column(TIMESTAMP(timezone=True))
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())

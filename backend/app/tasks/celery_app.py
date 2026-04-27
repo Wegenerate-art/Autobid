@@ -16,6 +16,10 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.tasks.run_ted_scraper",
         "schedule": crontab(hour=6, minute=0),  # Every day at 6:00 AM
     },
+    "send-daily-digest": {
+        "task": "app.tasks.tasks.send_daily_digest_task",
+        "schedule": crontab(hour=7, minute=0),  # Every day at 7:00 AM
+    },
 }
 
 celery_app.conf.timezone = "Europe/Berlin"
