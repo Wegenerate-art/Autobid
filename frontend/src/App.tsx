@@ -12,7 +12,21 @@ type DigestSummary = {
   pipeline: Record<string, number>;
 };
 
+const TENDER_STATUS_OPTIONS = [
+  { value: "all", label: "All" },
+  { value: "new", label: "New" },
+  { value: "reviewed", label: "Reviewed" },
+  { value: "bid_generated", label: "Bid Generated" },
+  { value: "submitted", label: "Submitted" },
+  { value: "won", label: "Won" },
+  { value: "lost", label: "Lost" },
+];
+
 const BidCountSetterContext = createContext<((count: number | null) => void) | null>(null);
+
+function formatTenderStatus(status?: string | null) {
+  return TENDER_STATUS_OPTIONS.find((option) => option.value === status)?.label || status || "-";
+}
 
 function formatDateTime(value?: string | null) {
   if (!value) return "-";
@@ -225,7 +239,7 @@ function TendersPage() {
       <div className="flex flex-wrap gap-3">
         <input className="min-w-72 rounded-md border border-slate-300 px-3 py-2" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tenders" />
         <select className="rounded-md border border-slate-300 px-3 py-2" value={status} onChange={(event) => setStatus(event.target.value)}>
-          {["all", "new", "reviewed", "bid_generated", "submitted", "won", "lost"].map((value) => <option key={value}>{value}</option>)}
+          {TENDER_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </div>
       <Panel title="Tenders">
@@ -254,7 +268,7 @@ function TenderList({ tenders, empty }: { tenders: Tender[]; empty: string }) {
               }`}>
                 {formatMatchPercent(tender.match_score, "Pending")}
               </div>
-              <div className="text-sm text-slate-500">{tender.status}</div>
+              <div className="text-sm text-slate-500">{formatTenderStatus(tender.status)}</div>
             </div>
           </div>
         </Link>
@@ -295,7 +309,7 @@ function TenderDetailPage() {
         <dl className="mt-4 grid gap-3 text-sm">
           <Row label="Buyer" value={data.vergabestelle || "-"} />
           <Row label="CPV" value={data.cpv_code || "-"} />
-          <Row label="Status" value={data.status} />
+          <Row label="Status" value={formatTenderStatus(data.status)} />
           <Row label="Match" value={formatMatchPercent(data.match_score, "Not analysed")} />
         </dl>
         {data.url && <a className="mt-4 inline-block text-sm font-medium text-blue-700" href={data.url} target="_blank" rel="noreferrer">View source</a>}
@@ -464,16 +478,18 @@ function PipelinePage() {
       <ErrorPanel message={error} />
       {loading ? "Loading..." : <StatusGrid pipeline={Object.fromEntries(Object.entries(grouped).map(([key, value]) => [key, value.length]))} />}
       <div className="grid gap-4 lg:grid-cols-3">
-        {Object.entries(grouped).map(([status, tenders]) => <Panel key={status} title={status}><TenderList tenders={tenders} empty="Empty" /></Panel>)}
+        {Object.entries(grouped).map(([status, tenders]) => <Panel key={status} title={formatTenderStatus(status)}><TenderList tenders={tenders} empty="Empty" /></Panel>)}
       </div>
     </div>
   );
 }
 
 function StatusGrid({ pipeline }: { pipeline: Record<string, number> }) {
+  const statuses = TENDER_STATUS_OPTIONS.filter((status) => status.value !== "all");
+
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-      {["new", "reviewed", "bid_generated", "submitted", "won", "lost"].map((status) => <Metric key={status} label={status} value={pipeline[status] || 0} />)}
+      {statuses.map((status) => <Metric key={status.value} label={status.label} value={pipeline[status.value] || 0} />)}
     </div>
   );
 }
