@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from typing import Any
+from urllib.error import URLError
 
 import jwt
 from fastapi import HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import InvalidTokenError, PyJWKClient
+from jwt import InvalidTokenError, PyJWKClient, PyJWKClientConnectionError
 
 from app.config import get_settings
 
@@ -81,6 +82,8 @@ async def require_user(request: Request) -> AuthContext:
         claims = _decode_clerk_token(token)
     except HTTPException:
         raise
+    except (PyJWKClientConnectionError, URLError, TimeoutError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Identity provider unreachable") from exc
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication token is invalid") from exc
 

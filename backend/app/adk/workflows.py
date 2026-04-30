@@ -182,12 +182,18 @@ def approve_submission(db: Session, bid_id: UUID) -> dict:
     }
 
 
-def list_matches(db: Session) -> dict:
-    matches = (
-        db.query(models.TenderMatch)
-        .order_by(models.TenderMatch.fit_score.desc(), models.TenderMatch.confidence.desc(), models.TenderMatch.updated_at.desc())
-        .all()
-    )
+def list_matches(db: Session, business_ids: list[UUID] | None = None) -> dict:
+    if business_ids == []:
+        matches = []
+    else:
+        query = db.query(models.TenderMatch)
+        if business_ids is not None:
+            query = query.filter(models.TenderMatch.business_id.in_(business_ids))
+        matches = (
+            query
+            .order_by(models.TenderMatch.fit_score.desc(), models.TenderMatch.confidence.desc(), models.TenderMatch.updated_at.desc())
+            .all()
+        )
     tender_ids = [match.tender_id for match in matches]
     business_ids = [match.business_id for match in matches if match.business_id]
     tenders = {
