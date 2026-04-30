@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import List
 from urllib.parse import urljoin
 from app.scrapers.base import BaseScraper, TenderRaw
-from app.services.scraper_policy import SCRAPER_USER_AGENT, can_fetch_url
+from app.services.scraper_policy import SCRAPER_USER_AGENT, can_fetch_url_async
 from app.services.tender_documents import TenderDocumentAsset, safe_document_filename
 
 
@@ -93,7 +93,7 @@ class BundScraper(BaseScraper):
         if not detail_url:
             return []
 
-        if not can_fetch_url(detail_url):
+        if not await can_fetch_url_async(detail_url):
             return []
 
         headers = {"User-Agent": SCRAPER_USER_AGENT}
@@ -106,8 +106,10 @@ class BundScraper(BaseScraper):
                 return []
 
             urls = self._attachment_urls(detail_url, detail_response.text)
-            for url in [url for url in urls[:10] if can_fetch_url(url)]:
-                await asyncio.sleep(1.0)
+            allowed_urls = [url for url in urls[:10] if await can_fetch_url_async(url)]
+            for index, url in enumerate(allowed_urls):
+                if index:
+                    await asyncio.sleep(1.0)
                 try:
                     response = await client.get(url)
                     response.raise_for_status()

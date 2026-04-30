@@ -1,3 +1,4 @@
+import asyncio
 from functools import lru_cache
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
@@ -25,3 +26,7 @@ def can_fetch_url(url: str, user_agent: str = SCRAPER_USER_AGENT) -> bool:
     if not parser:
         return True
     return parser.can_fetch(user_agent, url)
+
+
+async def can_fetch_url_async(url: str, user_agent: str = SCRAPER_USER_AGENT) -> bool:
+    return await asyncio.to_thread(can_fetch_url, url, user_agent)
