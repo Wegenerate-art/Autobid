@@ -1,10 +1,12 @@
 import httpx
 import xml.etree.ElementTree as ET
 import re
+import asyncio
 from datetime import datetime
 from typing import List
 from urllib.parse import urljoin
 from app.scrapers.base import BaseScraper, TenderRaw
+from app.services.scraper_policy import SCRAPER_USER_AGENT, can_fetch_url
 from app.services.tender_documents import TenderDocumentAsset, safe_document_filename
 
 
@@ -75,12 +77,7 @@ class BundScraper(BaseScraper):
         return tenders
 
     async def download_documents(self, tender_id: str) -> List[bytes]:
-        if not tender_id.startswith("http"):
-            return []
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            response = await client.get(tender_id, headers={"User-Agent": "AutoBid/1.0 (tender document fetcher)"})
-            response.raise_for_status()
-            return [response.content]
+        return []
 
     def _attachment_urls(self, detail_url: str, html: str) -> list[str]:
         urls: list[str] = []
@@ -96,7 +93,10 @@ class BundScraper(BaseScraper):
         if not detail_url:
             return []
 
-        headers = {"User-Agent": "AutoBid/1.0 (tender document fetcher)"}
+        if not can_fetch_url(detail_url):
+            return []
+
+        headers = {"User-Agent": SCRAPER_USER_AGENT}
         assets: list[TenderDocumentAsset] = []
         async with httpx.AsyncClient(timeout=45, follow_redirects=True, headers=headers) as client:
             try:
@@ -106,7 +106,8 @@ class BundScraper(BaseScraper):
                 return []
 
             urls = self._attachment_urls(detail_url, detail_response.text)
-            for url in urls[:10]:
+            for url in [url for url in urls[:10] if can_fetch_url(url)]:
+                await asyncio.sleep(1.0)
                 try:
                     response = await client.get(url)
                     response.raise_for_status()

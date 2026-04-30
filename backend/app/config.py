@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 
 
 PRODUCTION_ENVIRONMENTS = {"production", "prod", "staging"}
@@ -46,8 +47,11 @@ class RuntimeSettings:
     tender_document_dir: str
     repair_packet_dir: str
     master_clients_json: str
+    audit_async_enabled: bool
+    audit_retention_days: int
 
 
+@lru_cache(maxsize=1)
 def get_settings() -> RuntimeSettings:
     environment = os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "development")).strip().lower()
     production_like = environment in PRODUCTION_ENVIRONMENTS
@@ -82,7 +86,13 @@ def get_settings() -> RuntimeSettings:
         tender_document_dir=os.getenv("TENDER_DOCUMENT_DIR", "/data/tenders"),
         repair_packet_dir=os.getenv("REPAIR_PACKET_DIR", "/data/repair-packets"),
         master_clients_json=os.getenv("MASTER_CLIENTS_JSON", "[]"),
+        audit_async_enabled=_truthy(os.getenv("AUDIT_ASYNC_ENABLED"), default=production_like),
+        audit_retention_days=int(os.getenv("AUDIT_RETENTION_DAYS", "90")),
     )
+
+
+def reset_settings_cache() -> None:
+    get_settings.cache_clear()
 
 
 def is_production_like(settings: RuntimeSettings | None = None) -> bool:

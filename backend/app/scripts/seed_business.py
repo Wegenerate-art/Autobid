@@ -8,6 +8,10 @@ def _split_csv(value: str | None) -> list[str]:
     return [item.strip() for item in (value or "").split(",") if item.strip()]
 
 
+def _truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def seed_business() -> dict:
     name = os.getenv("CUSTOMER_NAME", "").strip()
     branche = os.getenv("CUSTOMER_BRANCHE", "").strip()
@@ -19,6 +23,9 @@ def seed_business() -> dict:
     db = SessionLocal()
     try:
         business = db.query(models.Business).filter(models.Business.name == name).first()
+        force = _truthy(os.getenv("CUSTOMER_SEED_FORCE"))
+        if business and not force:
+            return {"business_id": str(business.id), "name": business.name, "skipped": True}
         if not business:
             business = models.Business(name=name, branche=branche, region=region)
             db.add(business)
@@ -42,6 +49,21 @@ def seed_business() -> dict:
         business.team_capacity = {}
         business.required_licenses = []
         business.no_bid_rules = []
+
+        if hasattr(db, "flush"):
+            db.flush()
+        owner_actor_id = os.getenv("CUSTOMER_OWNER_ACTOR_ID", "").strip()
+        if owner_actor_id:
+            existing_membership = (
+                db.query(models.BusinessMembership)
+                .filter(
+                    models.BusinessMembership.business_id == business.id,
+                    models.BusinessMembership.actor_id == owner_actor_id,
+                )
+                .first()
+            )
+            if not existing_membership:
+                db.add(models.BusinessMembership(business_id=business.id, actor_id=owner_actor_id, role="owner"))
 
         db.commit()
         db.refresh(business)

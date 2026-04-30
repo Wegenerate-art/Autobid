@@ -5,6 +5,7 @@ from fastapi import Request, Response
 from sqlalchemy.orm import Session
 
 from app import models
+from app.config import get_settings
 from app.database import SessionLocal
 from app.security import AuthContext
 
@@ -35,30 +36,53 @@ def should_audit(request: Request) -> bool:
     return request.url.path not in {"/", "/health"}
 
 
+def persist_audit_payload(db: Session, payload: dict[str, Any]) -> None:
+    db.add(models.AuditLog(**payload))
+
+
+def _write_payload_sync(payload: dict[str, Any], db: Session | None = None) -> None:
+    owns_session = db is None
+    active_db = db or SessionLocal()
+    try:
+        persist_audit_payload(active_db, payload)
+        active_db.commit()
+    except Exception:
+        if hasattr(active_db, "rollback"):
+            active_db.rollback()
+        logger.exception("Failed to write audit log")
+    finally:
+        if owns_session:
+            active_db.close()
+
+
+def _dispatch_audit_payload(payload: dict[str, Any], db: Session | None = None) -> None:
+    if get_settings().audit_async_enabled:
+        try:
+            from app.tasks.tasks import write_audit_log_task
+
+            write_audit_log_task.delay(payload)
+            return
+        except Exception:
+            logger.exception("Failed to enqueue audit log; falling back to synchronous write")
+    _write_payload_sync(payload, db=db)
+
+
 def write_audit_log(request: Request, response: Response) -> None:
     if not should_audit(request):
         return
 
     actor_id, actor_session_id = _actor_payload(request)
-    db = SessionLocal()
-    try:
-        db.add(
-            models.AuditLog(
-                actor_id=actor_id,
-                actor_session_id=actor_session_id,
-                action=f"{request.method.upper()} {request.url.path}",
-                method=request.method.upper(),
-                path=request.url.path,
-                status_code=response.status_code,
-                metadata_json=_audit_metadata(request, response),
-            )
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        logger.exception("Failed to write audit log")
-    finally:
-        db.close()
+    _dispatch_audit_payload(
+        {
+            "actor_id": actor_id,
+            "actor_session_id": actor_session_id,
+            "action": f"{request.method.upper()} {request.url.path}",
+            "method": request.method.upper(),
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "metadata_json": _audit_metadata(request, response),
+        }
+    )
 
 
 def add_domain_event(
@@ -71,20 +95,15 @@ def add_domain_event(
 ) -> None:
     actor_id = getattr(auth, "user_id", None)
     actor_session_id = getattr(auth, "session_id", None)
-    try:
-        db.add(
-            models.AuditLog(
-                actor_id=actor_id,
-                actor_session_id=actor_session_id,
-                action=action,
-                method="EVENT",
-                path=action,
-                status_code=status_code,
-                metadata_json=metadata or {},
-            )
-        )
-        db.commit()
-    except Exception:
-        if hasattr(db, "rollback"):
-            db.rollback()
-        logger.exception("Failed to write domain audit event: %s", action)
+    _dispatch_audit_payload(
+        {
+            "actor_id": actor_id,
+            "actor_session_id": actor_session_id,
+            "action": action,
+            "method": "EVENT",
+            "path": action,
+            "status_code": status_code,
+            "metadata_json": metadata or {},
+        },
+        db=db,
+    )

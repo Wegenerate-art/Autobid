@@ -26,6 +26,31 @@ jobs:
         run: python -m alembic heads
       - name: Validate Docker Compose
         run: docker compose -f infrastructure/docker-compose.yml config >/dev/null
+      - name: Validate production Docker Compose
+        env:
+          POSTGRES_PASSWORD: ci-fixture
+          DATABASE_URL: postgresql://prod_user:prod_pass@postgres:5432/autobid
+          REDIS_URL: redis://redis:6379
+          VITE_API_URL: https://api.example.test
+          VITE_CLERK_PUBLISHABLE_KEY: pk_test_ci
+          ANTHROPIC_API_KEY: ci-fixture
+          ANTHROPIC_BASE_URL: https://eu.api.anthropic.com
+          CLERK_SECRET_KEY: ci-fixture
+          CLERK_JWKS_URL: https://clerk.example/.well-known/jwks.json
+          CLERK_AUTHORIZED_PARTIES: https://example.test
+          CORS_ORIGINS: https://example.test
+          DASHBOARD_BASE_URL: https://example.test
+          RESEND_API_KEY: ci-fixture
+          DIGEST_FROM_EMAIL: digest@example.test
+          DIGEST_TO_EMAIL: ops@example.test
+          ACME_EMAIL: ops@example.test
+          APP_DOMAIN: example.test
+        run: |
+          docker compose -f infrastructure/docker-compose.prod.yml config >/dev/null
+          docker compose -f infrastructure/docker-compose.prod.yml \
+            -f infrastructure/docker-compose.traefik.yml config >/dev/null
+      - name: Run release gate
+        run: bash scripts/release-check.sh
 
   frontend:
     runs-on: ubuntu-latest

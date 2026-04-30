@@ -27,6 +27,15 @@ from app.services.qualification import assess_tender_qualification, stricter_rec
 from app.services.tender_parser import build_parsed_data
 
 
+@pytest.fixture(autouse=True)
+def reset_runtime_settings_cache():
+    from app.config import reset_settings_cache
+
+    reset_settings_cache()
+    yield
+    reset_settings_cache()
+
+
 def test_validate_analysis_payload_accepts_complete_payload():
     result = validate_analysis_payload(
         {
@@ -906,6 +915,7 @@ def test_production_config_rejects_local_defaults(monkeypatch):
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")
     monkeypatch.setenv("DASHBOARD_BASE_URL", "http://localhost:3000")
     monkeypatch.setenv("BID_OUTPUT_DIR", "/data/bids")
+    monkeypatch.setenv("TENDER_DOCUMENT_DIR", "/data/tenders")
     monkeypatch.setenv("REPAIR_PACKET_DIR", "/data/repair-packets")
     monkeypatch.setenv("RESEND_API_KEY", "test-resend")
     monkeypatch.setenv("DIGEST_FROM_EMAIL", "AutoBid <digest@example.com>")
@@ -936,12 +946,33 @@ def test_production_config_accepts_release_settings(monkeypatch):
     monkeypatch.setenv("CORS_ORIGINS", "https://customer.autobid.example")
     monkeypatch.setenv("DASHBOARD_BASE_URL", "https://customer.autobid.example")
     monkeypatch.setenv("BID_OUTPUT_DIR", "/data/bids")
+    monkeypatch.setenv("TENDER_DOCUMENT_DIR", "/data/tenders")
     monkeypatch.setenv("REPAIR_PACKET_DIR", "/data/repair-packets")
     monkeypatch.setenv("RESEND_API_KEY", "test-resend")
     monkeypatch.setenv("DIGEST_FROM_EMAIL", "AutoBid <digest@example.com>")
     monkeypatch.setenv("DIGEST_TO_EMAIL", "ops@example.com")
 
     validate_runtime_configuration()
+
+
+def test_settings_cache_can_be_reset(monkeypatch):
+    from app.config import get_settings, reset_settings_cache
+
+    monkeypatch.setenv("ANTHROPIC_MODEL", "first-model")
+    assert get_settings().anthropic_default_model == "first-model"
+    monkeypatch.setenv("ANTHROPIC_MODEL", "second-model")
+    assert get_settings().anthropic_default_model == "first-model"
+    reset_settings_cache()
+    assert get_settings().anthropic_default_model == "second-model"
+
+
+def test_require_user_reuses_request_state_auth():
+    from app.security import AuthContext, require_user
+
+    context = AuthContext(user_id="user_cached", session_id="sess_cached", claims={"sub": "user_cached"})
+    request = SimpleNamespace(state=SimpleNamespace(auth=context))
+
+    assert asyncio.run(require_user(request)) is context
 
 
 def test_claude_task_model_selection(monkeypatch):
@@ -1039,3 +1070,38 @@ def test_document_url_extractors_and_safe_filenames():
     )
     assert attachments == ["https://service.bund.de/files/spec.pdf"]
     assert safe_document_filename("https://example.test/files/My Spec (Final).pdf?x=1") == "My-Spec-Final-.pdf"
+
+
+def test_seed_business_skips_existing_profile_without_force(monkeypatch):
+    from app.scripts import seed_business as seed_module
+
+    existing = SimpleNamespace(
+        id=uuid4(),
+        name="Existing GmbH",
+        certifications=[{"name": "ISO 27001"}],
+    )
+
+    class SeedQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return existing
+
+    class SeedSession:
+        def query(self, model):
+            return SeedQuery()
+
+        def close(self):
+            return None
+
+    monkeypatch.setenv("CUSTOMER_NAME", "Existing GmbH")
+    monkeypatch.setenv("CUSTOMER_BRANCHE", "IT")
+    monkeypatch.setenv("CUSTOMER_REGION", "Germany")
+    monkeypatch.delenv("CUSTOMER_SEED_FORCE", raising=False)
+    monkeypatch.setattr(seed_module, "SessionLocal", lambda: SeedSession())
+
+    result = seed_module.seed_business()
+
+    assert result["skipped"] is True
+    assert existing.certifications == [{"name": "ISO 27001"}]

@@ -1,8 +1,10 @@
 import httpx
+import asyncio
 from datetime import datetime
 from typing import List
 from urllib.parse import urlparse
 from app.scrapers.base import BaseScraper, TenderRaw
+from app.services.scraper_policy import SCRAPER_USER_AGENT, can_fetch_url
 from app.services.tender_documents import TenderDocumentAsset, safe_document_filename
 
 class TEDScraper(BaseScraper):
@@ -88,12 +90,7 @@ class TEDScraper(BaseScraper):
         return tenders
 
     async def download_documents(self, tender_id: str) -> List[bytes]:
-        if not tender_id.startswith("http"):
-            return []
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            response = await client.get(tender_id)
-            response.raise_for_status()
-            return [response.content]
+        return []
 
     def _document_urls(self, value) -> list[str]:
         urls: list[str] = []
@@ -118,9 +115,11 @@ class TEDScraper(BaseScraper):
     async def download_document_assets(self, raw_data: dict) -> list[TenderDocumentAsset]:
         urls = self._document_urls(raw_data)
         assets: list[TenderDocumentAsset] = []
-        headers = {"User-Agent": "AutoBid/1.0 (tender document fetcher)"}
+        headers = {"User-Agent": SCRAPER_USER_AGENT}
         async with httpx.AsyncClient(timeout=45, follow_redirects=True, headers=headers) as client:
-            for url in urls[:10]:
+            for index, url in enumerate(url for url in urls[:10] if can_fetch_url(url)):
+                if index:
+                    await asyncio.sleep(1.0)
                 try:
                     response = await client.get(url)
                     response.raise_for_status()
