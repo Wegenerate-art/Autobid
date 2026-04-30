@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.adk.agents import AGENT_SPECS, adk_available
@@ -51,8 +51,12 @@ async def run_submission_review(
     auth: AuthContext = Depends(require_user),
 ):
     bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
-    authorize_business_access(db, auth, bid.business_id if bid else None)
-    require_role(db, auth, bid.business_id if bid else None, min_role="admin")
+    if not bid:
+        raise HTTPException(status_code=404, detail="Bid not found")
+    if not bid.business_id:
+        raise HTTPException(status_code=404, detail="Bid is not linked to a business")
+    authorize_business_access(db, auth, bid.business_id)
+    require_role(db, auth, bid.business_id, min_role="admin")
     result = await submission_dry_run_workflow(db, bid_id)
     add_domain_event(
         db,
@@ -74,8 +78,12 @@ def approve_bid_submission(
     auth: AuthContext = Depends(require_user),
 ):
     bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
-    authorize_business_access(db, auth, bid.business_id if bid else None)
-    require_role(db, auth, bid.business_id if bid else None, min_role="owner")
+    if not bid:
+        raise HTTPException(status_code=404, detail="Bid not found")
+    if not bid.business_id:
+        raise HTTPException(status_code=404, detail="Bid is not linked to a business")
+    authorize_business_access(db, auth, bid.business_id)
+    require_role(db, auth, bid.business_id, min_role="owner")
     result = approve_submission(db, bid_id)
     add_domain_event(
         db,

@@ -7,11 +7,14 @@ from datetime import datetime, timedelta
 from app.scrapers.bund import BundScraper
 from app.services.tender_parser import build_parsed_data
 from app.services.tender_documents import download_and_store_tender_documents
+from app.security import AuthContext, require_user
+from app.services.tenancy import require_any_role
 
 router = APIRouter()
 
 @router.post("/scraper/run/ted")
-async def run_ted_scraper(db: Session = Depends(get_db)):
+async def run_ted_scraper(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    require_any_role(db, auth, min_role="admin")
     scraper = TEDScraper()
     since = datetime.now() - timedelta(days=7)
     tenders = await scraper.fetch_new_tenders(since=since)
@@ -63,7 +66,8 @@ async def run_ted_scraper(db: Session = Depends(get_db)):
     }
 
 @router.post("/scraper/run/bund")
-async def run_bund_scraper(db: Session = Depends(get_db)):
+async def run_bund_scraper(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    require_any_role(db, auth, min_role="admin")
     scraper = BundScraper()
     since = datetime.now() - timedelta(days=7)
     tenders = await scraper.fetch_new_tenders(since)
