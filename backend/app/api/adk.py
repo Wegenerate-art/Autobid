@@ -14,6 +14,8 @@ from app.adk.workflows import (
 from app.database import get_db
 from app.security import AuthContext, require_user
 from app.services.audit import add_domain_event
+from app import models
+from app.services.tenancy import authorize_business_access, visible_business_ids
 
 router = APIRouter(prefix="/adk", tags=["adk"])
 
@@ -27,8 +29,14 @@ def get_adk_agents():
 
 
 @router.get("/matches")
-def get_matches(db: Session = Depends(get_db)):
-    return list_matches(db)
+def get_matches(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    result = list_matches(db)
+    business_ids = visible_business_ids(db, auth)
+    if business_ids is None:
+        return result
+    allowed = {str(business_id) for business_id in business_ids}
+    result["matches"] = [match for match in result["matches"] if match.get("business_id") in allowed]
+    return result
 
 
 @router.post("/workflows/evaluate-tenders")
@@ -47,6 +55,8 @@ async def run_submission_review(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
+    bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
+    authorize_business_access(db, auth, bid.business_id if bid else None)
     result = await submission_dry_run_workflow(db, bid_id)
     add_domain_event(
         db,
@@ -67,6 +77,8 @@ def approve_bid_submission(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
+    bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
+    authorize_business_access(db, auth, bid.business_id if bid else None)
     result = approve_submission(db, bid_id)
     add_domain_event(
         db,

@@ -25,11 +25,12 @@ def resolve_model(task: str | None = None, model: str | None = None) -> str:
 
 
 async def call_claude_text(prompt: str, max_tokens: int = 1000, *, task: str | None = None, model: str | None = None) -> str:
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    settings = get_settings()
+    api_key = settings.anthropic_api_key
     if not api_key:
         raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is not configured")
 
-    base_url = os.getenv("ANTHROPIC_BASE_URL", "https://eu.api.anthropic.com").rstrip("/")
+    base_url = settings.anthropic_base_url
     timeout_seconds = float(os.getenv("ANTHROPIC_TIMEOUT_SECONDS", "60"))
     retries = int(os.getenv("ANTHROPIC_RETRIES", "2"))
 

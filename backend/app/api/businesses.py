@@ -11,6 +11,7 @@ from app.api.bid import BidGenerateRequest, generate_bid_for_business as generat
 from app.database import get_db
 from app.security import AuthContext, require_user
 from app.services.audit import add_domain_event
+from app.services.tenancy import authorize_business_access, create_owner_membership, scope_business_query
 
 router = APIRouter()
 
@@ -114,10 +115,15 @@ def _serialize_business(business: models.Business) -> dict:
     }
 
 
-def _get_business_or_404(db: Session, business_id: UUID) -> models.Business:
+def _auth_or_none(auth: AuthContext | object | None) -> AuthContext | None:
+    return auth if isinstance(auth, AuthContext) else None
+
+
+def _get_business_or_404(db: Session, business_id: UUID, auth: AuthContext | object | None = None) -> models.Business:
     business = db.query(models.Business).filter(models.Business.id == business_id).first()
     if not business:
         raise HTTPException(status_code=404, detail="Business not found")
+    authorize_business_access(db, _auth_or_none(auth), business.id)
     return business
 
 
@@ -129,13 +135,13 @@ def _get_tender_or_404(db: Session, tender_id: UUID) -> models.Tender:
 
 
 @router.get("/businesses")
-def get_businesses(db: Session = Depends(get_db)):
-    businesses = db.query(models.Business).all()
+def get_businesses(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    businesses = scope_business_query(db.query(models.Business), db, _auth_or_none(auth)).all()
     return {"businesses": [_serialize_business(business) for business in businesses]}
 
 
 @router.post("/businesses")
-def create_business(payload: BusinessCreate, db: Session = Depends(get_db)):
+def create_business(payload: BusinessCreate, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
     business = models.Business(
         name=payload.name,
         branche=payload.branche,
@@ -156,19 +162,27 @@ def create_business(payload: BusinessCreate, db: Session = Depends(get_db)):
         no_bid_rules=[item.model_dump(exclude_none=True) for item in payload.no_bid_rules],
     )
     db.add(business)
+    if hasattr(db, "flush"):
+        db.flush()
+        create_owner_membership(db, _auth_or_none(auth), business.id)
     db.commit()
     db.refresh(business)
     return _serialize_business(business)
 
 
 @router.get("/businesses/{business_id}")
-def get_business(business_id: UUID, db: Session = Depends(get_db)):
-    return _serialize_business(_get_business_or_404(db, business_id))
+def get_business(business_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    return _serialize_business(_get_business_or_404(db, business_id, auth))
 
 
 @router.put("/businesses/{business_id}")
-def update_business(business_id: UUID, payload: BusinessUpdate, db: Session = Depends(get_db)):
-    business = _get_business_or_404(db, business_id)
+def update_business(
+    business_id: UUID,
+    payload: BusinessUpdate,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_user),
+):
+    business = _get_business_or_404(db, business_id, auth)
     for field, value in payload.model_dump(exclude_unset=True).items():
         if isinstance(value, list):
             value = [item.model_dump(exclude_none=True) if isinstance(item, BaseModel) else item for item in value]
@@ -181,8 +195,13 @@ def update_business(business_id: UUID, payload: BusinessUpdate, db: Session = De
 
 
 @router.post("/businesses/{business_id}/analyse/{tender_id}")
-async def analyse_for_business(business_id: UUID, tender_id: UUID, db: Session = Depends(get_db)):
-    business = _get_business_or_404(db, business_id)
+async def analyse_for_business(
+    business_id: UUID,
+    tender_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_user),
+):
+    business = _get_business_or_404(db, business_id, auth)
     tender = _get_tender_or_404(db, tender_id)
     return await analyse_tender_for_business(tender, business, db)
 
@@ -195,7 +214,7 @@ async def generate_bid_for_business_route(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
-    business = _get_business_or_404(db, business_id)
+    business = _get_business_or_404(db, business_id, auth)
     tender = _get_tender_or_404(db, tender_id)
     result = await generate_bid_response_for_business(
         tender,

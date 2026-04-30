@@ -11,6 +11,8 @@ from uuid import UUID
 from datetime import datetime
 
 from app.services.tender_parser import build_parsed_data, build_parsed_data_for_tender
+from app.security import AuthContext, require_user
+from app.services.tenancy import visible_business_ids
 
 router = APIRouter()
 
@@ -84,9 +86,39 @@ def _serialize_document(document: models.TenderDocument):
         "created_at": document.created_at.isoformat() if document.created_at else None,
     }
 
+
+def _auth_or_none(auth: AuthContext | object | None) -> AuthContext | None:
+    return auth if isinstance(auth, AuthContext) else None
+
+
+def _visible_tender_ids(db: Session, auth: AuthContext | None) -> list[UUID] | None:
+    business_ids = visible_business_ids(db, auth)
+    if business_ids is None:
+        return None
+    if not business_ids:
+        return []
+    matches = (
+        db.query(models.TenderMatch)
+        .filter(models.TenderMatch.business_id.in_(business_ids))
+        .all()
+    )
+    return list({match.tender_id for match in matches})
+
+
+def _authorize_tender_access(db: Session, auth: AuthContext | object | None, tender_id: UUID) -> None:
+    tender_ids = _visible_tender_ids(db, _auth_or_none(auth))
+    if tender_ids is not None and tender_id not in tender_ids:
+        raise HTTPException(status_code=404, detail="Tender not found")
+
 @router.get("/tenders")
-def get_tenders(db: Session = Depends(get_db)):
-    tenders = db.query(models.Tender).all()
+def get_tenders(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    query = db.query(models.Tender)
+    tender_ids = _visible_tender_ids(db, _auth_or_none(auth))
+    if tender_ids is not None:
+        if not tender_ids:
+            return {"tenders": []}
+        query = query.filter(models.Tender.id.in_(tender_ids))
+    tenders = query.all()
     return {
         "tenders": [_serialize_tender(t) for t in tenders]
     }
@@ -123,7 +155,8 @@ def create_tender(tender: TenderCreate, db: Session = Depends(get_db)):
     return _serialize_tender(db_tender, include_detail=True)
 
 @router.get("/tenders/{tender_id}")
-def get_tender(tender_id: UUID, db: Session = Depends(get_db)):
+def get_tender(tender_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    _authorize_tender_access(db, auth, tender_id)
     tender = db.query(models.Tender).filter(
         models.Tender.id == tender_id
     ).first()
@@ -133,7 +166,8 @@ def get_tender(tender_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/tenders/{tender_id}/documents")
-def list_tender_documents(tender_id: UUID, db: Session = Depends(get_db)):
+def list_tender_documents(tender_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    _authorize_tender_access(db, auth, tender_id)
     tender = db.query(models.Tender).filter(models.Tender.id == tender_id).first()
     if not tender:
         raise HTTPException(status_code=404, detail="Tender not found")
@@ -147,7 +181,13 @@ def list_tender_documents(tender_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/tenders/{tender_id}/documents/{document_id}/download")
-def download_tender_document(tender_id: UUID, document_id: UUID, db: Session = Depends(get_db)):
+def download_tender_document(
+    tender_id: UUID,
+    document_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_user),
+):
+    _authorize_tender_access(db, auth, tender_id)
     document = (
         db.query(models.TenderDocument)
         .filter(models.TenderDocument.id == document_id, models.TenderDocument.tender_id == tender_id)
@@ -166,7 +206,13 @@ def download_tender_document(tender_id: UUID, document_id: UUID, db: Session = D
 
 
 @router.patch("/tenders/{tender_id}/status")
-def update_tender_status(tender_id: UUID, payload: TenderStatusUpdate, db: Session = Depends(get_db)):
+def update_tender_status(
+    tender_id: UUID,
+    payload: TenderStatusUpdate,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_user),
+):
+    _authorize_tender_access(db, auth, tender_id)
     allowed = {"new", "reviewed", "bid_generated", "submitted", "won", "lost"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid tender status")

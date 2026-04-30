@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from "./config";
 
-type AuthTokenProvider = () => Promise<string | null>;
+type AuthTokenProvider = (options?: { skipCache?: boolean }) => Promise<string | null>;
 
 let authTokenProvider: AuthTokenProvider | null = null;
 
@@ -157,18 +157,30 @@ export async function apiBaseUrl() {
 
 export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const baseUrl = await getApiBaseUrl();
-  const token = authTokenProvider ? await authTokenProvider() : null;
-  const headers = new Headers(init?.headers);
-  if (!headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
-  if (token && !headers.has("authorization")) {
-    headers.set("authorization", `Bearer ${token}`);
-  }
-  const response = await fetch(`${baseUrl}${path}`, {
+  const callerHeaders = new Headers(init?.headers);
+  const callerProvidedAuth = callerHeaders.has("authorization");
+  const buildHeaders = async (skipCache = false) => {
+    const headers = new Headers(init?.headers);
+    const token = authTokenProvider ? await authTokenProvider({ skipCache }) : null;
+    if (!headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+    if (token && !headers.has("authorization")) {
+      headers.set("authorization", `Bearer ${token}`);
+    }
+    return headers;
+  };
+
+  let response = await fetch(`${baseUrl}${path}`, {
     ...init,
-    headers,
+    headers: await buildHeaders(false),
   });
+  if (response.status === 401 && authTokenProvider && !callerProvidedAuth) {
+    response = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: await buildHeaders(true),
+    });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;

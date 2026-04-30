@@ -1133,7 +1133,7 @@ export default function App() {
   const { getToken } = useAuth();
   const { isLoaded, isSignedIn } = useUser();
   useEffect(() => {
-    setAuthTokenProvider(() => getToken());
+    setAuthTokenProvider((options) => getToken(options));
     return () => setAuthTokenProvider(null);
   }, [getToken]);
   if (!isLoaded) return <LoadingView />;

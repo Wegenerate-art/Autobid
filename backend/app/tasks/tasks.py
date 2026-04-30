@@ -6,11 +6,36 @@ from app.services.digest import send_daily_digest
 from app.services.self_healing import write_repair_packet
 from app.services.tender_documents import download_and_store_tender_documents
 from app.adk.workflows import draft_bids_for_pursue_matches, evaluate_tenders
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import asyncio
 import logging
+from app.config import get_settings
+from app.services.audit import persist_audit_payload
 
 logger = logging.getLogger(__name__)
+
+
+@celery_app.task(name="audit.write")
+def write_audit_log_task(payload: dict) -> None:
+    db = SessionLocal()
+    try:
+        persist_audit_payload(db, payload)
+        db.commit()
+    finally:
+        db.close()
+
+
+@celery_app.task
+def prune_audit_log() -> dict:
+    retention_days = get_settings().audit_retention_days
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    db = SessionLocal()
+    try:
+        deleted = db.query(models.AuditLog).filter(models.AuditLog.created_at < cutoff).delete(synchronize_session=False)
+        db.commit()
+        return {"deleted": deleted, "retention_days": retention_days}
+    finally:
+        db.close()
 
 @celery_app.task
 def run_ted_scraper():
