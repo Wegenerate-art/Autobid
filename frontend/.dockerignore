@@ -1,0 +1,7 @@
+.env
+.env.*
+.clerk/.tmp/
+node_modules/
+dist/
+*.tsbuildinfo
+npm-debug.log*

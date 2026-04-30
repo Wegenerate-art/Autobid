@@ -1,0 +1,32 @@
+services:
+  traefik:
+    image: traefik:v3.1
+    restart: unless-stopped
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - traefik_acme:/letsencrypt
+
+  frontend:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.autobid-frontend.rule=Host(`${APP_DOMAIN:?set APP_DOMAIN}`)
+      - traefik.http.routers.autobid-frontend.entrypoints=websecure
+      - traefik.http.routers.autobid-frontend.tls.certresolver=letsencrypt
+      - traefik.http.services.autobid-frontend.loadbalancer.server.port=80
+
+  backend:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.autobid-api.rule=Host(`api.${APP_DOMAIN:?set APP_DOMAIN}`)
+      - traefik.http.routers.autobid-api.entrypoints=websecure
+      - traefik.http.routers.autobid-api.tls.certresolver=letsencrypt
+      - traefik.http.services.autobid-api.loadbalancer.server.port=8000
+
+volumes:
+  traefik_acme:

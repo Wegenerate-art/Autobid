@@ -1,7 +1,11 @@
 import httpx
+import asyncio
 from datetime import datetime
 from typing import List
+from urllib.parse import urlparse
 from app.scrapers.base import BaseScraper, TenderRaw
+from app.services.scraper_policy import SCRAPER_USER_AGENT, can_fetch_url_async
+from app.services.tender_documents import TenderDocumentAsset, safe_document_filename
 
 class TEDScraper(BaseScraper):
     portal_id = "ted"
@@ -87,3 +91,47 @@ class TEDScraper(BaseScraper):
 
     async def download_documents(self, tender_id: str) -> List[bytes]:
         return []
+
+    def _document_urls(self, value) -> list[str]:
+        urls: list[str] = []
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if str(key).lower() in {"pdf", "document", "documents", "attachment", "attachments", "download"}:
+                    urls.extend(self._document_urls(item))
+                elif isinstance(item, str):
+                    urls.extend(self._document_urls(item))
+                else:
+                    urls.extend(self._document_urls(item))
+        elif isinstance(value, list):
+            for item in value:
+                urls.extend(self._document_urls(item))
+        elif isinstance(value, str) and value.startswith("http"):
+            parsed = urlparse(value)
+            path = parsed.path.lower()
+            if path.endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip")) or "/documents/" in path:
+                urls.append(value)
+        return list(dict.fromkeys(urls))
+
+    async def download_document_assets(self, raw_data: dict) -> list[TenderDocumentAsset]:
+        urls = self._document_urls(raw_data)
+        assets: list[TenderDocumentAsset] = []
+        headers = {"User-Agent": SCRAPER_USER_AGENT}
+        async with httpx.AsyncClient(timeout=45, follow_redirects=True, headers=headers) as client:
+            allowed_urls = [url for url in urls[:10] if await can_fetch_url_async(url)]
+            for index, url in enumerate(allowed_urls):
+                if index:
+                    await asyncio.sleep(1.0)
+                try:
+                    response = await client.get(url)
+                    response.raise_for_status()
+                except httpx.HTTPError:
+                    continue
+                assets.append(
+                    TenderDocumentAsset(
+                        content=response.content,
+                        filename=safe_document_filename(url, fallback="ted-document.bin"),
+                        source_url=url,
+                        content_type=response.headers.get("content-type"),
+                    )
+                )
+        return assets
