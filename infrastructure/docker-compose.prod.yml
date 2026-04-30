@@ -1,0 +1,150 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-autobid}
+      POSTGRES_USER: ${POSTGRES_USER:-autobid_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-autobid_user} -d ${POSTGRES_DB:-autobid}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      AUTO_CREATE_DB_SCHEMA: "false"
+      REQUIRE_PRODUCTION_ENV: "true"
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      BID_OUTPUT_DIR: /data/bids
+      TENDER_DOCUMENT_DIR: /data/tenders
+      REPAIR_PACKET_DIR: /data/repair-packets
+    volumes:
+      - bid_documents:/data/bids
+      - tender_documents:/data/tenders
+      - repair_packets:/data/repair-packets
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python - <<'PY'\nimport urllib.request\nurllib.request.urlopen('http://localhost:8000/health', timeout=5)\nPY"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  celery_worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      AUTO_CREATE_DB_SCHEMA: "false"
+      REQUIRE_PRODUCTION_ENV: "true"
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      BID_OUTPUT_DIR: /data/bids
+      TENDER_DOCUMENT_DIR: /data/tenders
+      REPAIR_PACKET_DIR: /data/repair-packets
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+    volumes:
+      - bid_documents:/data/bids
+      - tender_documents:/data/tenders
+      - repair_packets:/data/repair-packets
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery_beat:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      AUTO_CREATE_DB_SCHEMA: "false"
+      REQUIRE_PRODUCTION_ENV: "true"
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      BID_OUTPUT_DIR: /data/bids
+      TENDER_DOCUMENT_DIR: /data/tenders
+      REPAIR_PACKET_DIR: /data/repair-packets
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+    volumes:
+      - bid_documents:/data/bids
+      - tender_documents:/data/tenders
+      - repair_packets:/data/repair-packets
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:?set VITE_API_URL}
+        VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:?set VITE_CLERK_PUBLISHABLE_KEY}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    restart: unless-stopped
+    volumes:
+      - uptime-kuma-data:/app/data
+    ports:
+      - "${UPTIME_KUMA_PORT:-3001}:3001"
+
+volumes:
+  postgres_data:
+  redis_data:
+  uptime-kuma-data:
+  bid_documents:
+  tender_documents:
+  repair_packets:
