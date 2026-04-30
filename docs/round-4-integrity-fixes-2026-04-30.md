@@ -15,10 +15,14 @@ The integrity assessment was correct. This update fixes the issues introduced by
 | Submission list was unscoped | `/submissions` now scopes through the associated bid's business when memberships exist. |
 | Force seeding could silently overwrite profile data | `CUSTOMER_SEED_FORCE=true` now emits a warning before overwriting an existing business profile. |
 
+## Operator Note
+
+Membership enforcement intentionally falls open while the deployment has zero `business_membership` rows so the first customer can be bootstrapped. Once `seed_business` runs with `CUSTOMER_OWNER_ACTOR_ID`, the deployment flips to scoped mode: non-owner/non-admin Clerk users will receive 404 or 403 responses for business-scoped and operator actions until they are added as members.
+
 ## Verification
 
 - Backend compile: passed
-- Backend tests: 45 passed
+- Backend tests: 51 passed
 - Alembic head: `j20260430`
 - Dev Compose config: passed
 - Prod Compose config: passed

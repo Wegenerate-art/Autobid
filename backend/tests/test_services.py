@@ -16,7 +16,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.api import businesses as business_api
 from app.api import customers as customer_api
 from app.api import ai as ai_api
+from app.api import adk as adk_api
 from app.api import bid as bid_api
+from app.api import master as master_api
+from app.api import scraper as scraper_api
+from app.api import submissions as submissions_api
 from app.api import tenders as tender_api
 from app.api.ai import validate_analysis_payload
 from app import models
@@ -489,6 +493,46 @@ def test_require_role_rejects_member_for_admin_action():
     assert exc.value.status_code == 404
 
 
+def test_require_role_rejects_missing_business_id():
+    from app.security import AuthContext
+    from app.services.tenancy import require_role
+
+    auth = AuthContext(user_id="user_owner", session_id=None, claims={})
+
+    with pytest.raises(HTTPException) as exc:
+        require_role(FakeSession(), auth, None, min_role="admin")
+
+    assert exc.value.status_code == 404
+
+
+def test_require_any_role_denies_member_for_operator_action():
+    from app.security import AuthContext
+    from app.services.tenancy import require_any_role
+
+    business_id = uuid4()
+    auth = AuthContext(user_id="user_member", session_id=None, claims={})
+    membership = SimpleNamespace(business_id=business_id, actor_id="user_member", role="member")
+
+    class MembershipQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return membership
+
+        def all(self):
+            return [membership]
+
+    class MembershipSession:
+        def query(self, model):
+            return MembershipQuery()
+
+    with pytest.raises(HTTPException) as exc:
+        require_any_role(MembershipSession(), auth, min_role="admin")
+
+    assert exc.value.status_code == 403
+
+
 def test_business_profile_accepts_and_serializes_structured_qualification_data():
     db = FakeSession()
 
@@ -786,6 +830,89 @@ def test_legacy_ai_routes_return_gone():
 
     assert analysis_exc.value.status_code == 410
     assert bid_exc.value.status_code == 410
+
+
+def test_submission_dry_run_fails_fast_for_missing_bid():
+    from app.security import AuthContext
+
+    auth = AuthContext(user_id="user_owner", session_id=None, claims={})
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(submissions_api.dry_run_submission(uuid4(), db=FakeSession(), auth=auth))
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Bid not found"
+
+
+def test_submission_approval_rejects_orphan_bid():
+    from app.security import AuthContext
+
+    bid_id = uuid4()
+    db = FakeSession()
+    db.bids = [SimpleNamespace(id=bid_id, business_id=None)]
+    auth = AuthContext(user_id="user_owner", session_id=None, claims={})
+
+    with pytest.raises(HTTPException) as exc:
+        adk_api.approve_bid_submission(bid_id, db=db, auth=auth)
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Bid is not linked to a business"
+
+
+def test_master_clients_requires_admin_role(monkeypatch):
+    from app.security import AuthContext
+
+    business_id = uuid4()
+    auth = AuthContext(user_id="user_member", session_id=None, claims={})
+    membership = SimpleNamespace(business_id=business_id, actor_id="user_member", role="member")
+
+    class MembershipQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return membership
+
+        def all(self):
+            return [membership]
+
+    class MembershipSession:
+        def query(self, model):
+            return MembershipQuery()
+
+    monkeypatch.setenv("MASTER_CLIENTS_JSON", "[]")
+
+    with pytest.raises(HTTPException) as exc:
+        master_api.master_clients(db=MembershipSession(), auth=auth)
+
+    assert exc.value.status_code == 403
+
+
+def test_scraper_run_requires_admin_before_network(monkeypatch):
+    from app.security import AuthContext
+
+    business_id = uuid4()
+    auth = AuthContext(user_id="user_member", session_id=None, claims={})
+    membership = SimpleNamespace(business_id=business_id, actor_id="user_member", role="member")
+
+    class MembershipQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return membership
+
+        def all(self):
+            return [membership]
+
+    class MembershipSession:
+        def query(self, model):
+            return MembershipQuery()
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(scraper_api.run_ted_scraper(db=MembershipSession(), auth=auth))
+
+    assert exc.value.status_code == 403
 
 
 def test_tenders_remain_visible_before_matches_exist():
