@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+created_env_file=0
+if [ ! -f .env ]; then
+  : > .env
+  created_env_file=1
+fi
+cleanup_env_file() {
+  if [ "$created_env_file" = "1" ]; then
+    rm -f .env
+  fi
+}
+trap cleanup_env_file EXIT
+
 python -m compileall backend/app backend/migrations
 python -m pytest backend/tests
 docker compose -f infrastructure/docker-compose.yml config >/dev/null
