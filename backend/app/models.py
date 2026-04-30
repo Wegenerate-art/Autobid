@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, Numeric, Text, TIMESTAMP, ARRAY
+from sqlalchemy import Column, ForeignKey, Integer, Numeric, Text, TIMESTAMP, ARRAY, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -21,6 +21,32 @@ class Customer(Base):
     zertifikate = Column(JSONB)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
+class Business(Base):
+    __tablename__ = "business"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    legacy_customer_id = Column(UUID(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"), unique=True)
+    name = Column(Text, nullable=False)
+    branche = Column(Text, nullable=False)
+    region = Column(Text, nullable=False)
+    cpv_codes = Column(ARRAY(Text))
+    stundensatz_eur = Column(Numeric(10, 2))
+    marge_prozent = Column(Numeric(5, 2))
+    min_volume_eur = Column(Numeric(12, 2))
+    max_volume_eur = Column(Numeric(12, 2))
+    tonalitaet = Column(Text)
+    referenzen = Column(JSONB)
+    zertifikate = Column(JSONB)
+    certifications = Column(JSONB)
+    past_projects = Column(JSONB)
+    served_regions = Column(ARRAY(Text))
+    cpv_expertise = Column(JSONB)
+    team_capacity = Column(JSONB)
+    languages = Column(ARRAY(Text))
+    required_licenses = Column(JSONB)
+    no_bid_rules = Column(JSONB)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
 class Tender(Base):
     __tablename__ = "tender"
 
@@ -39,11 +65,28 @@ class Tender(Base):
     status = Column(Text, default="new")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
+
+class TenderDocument(Base):
+    __tablename__ = "tender_document"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tender_id = Column(UUID(as_uuid=True), ForeignKey("tender.id", ondelete="CASCADE"), nullable=False)
+    source_url = Column(Text)
+    filename = Column(Text, nullable=False)
+    content_type = Column(Text)
+    storage_path = Column(Text, nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    sha256 = Column(Text, nullable=False)
+    status = Column(Text, default="downloaded")
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
 class Bid(Base):
     __tablename__ = "bid"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     tender_id = Column(UUID(as_uuid=True), ForeignKey("tender.id", ondelete="CASCADE"), nullable=False)
+    customer_id = Column(UUID(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"))
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="SET NULL"))
     status = Column(Text, default="draft")
     generated_text = Column(Text)
     pdf_path = Column(Text)
@@ -52,6 +95,26 @@ class Bid(Base):
     kalkulation = Column(JSONB)
     submitted_at = Column(TIMESTAMP(timezone=True))
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+class TenderMatch(Base):
+    __tablename__ = "tender_match"
+    __table_args__ = (
+        UniqueConstraint("tender_id", "customer_id", name="uq_tender_match_tender_customer"),
+        UniqueConstraint("tender_id", "business_id", name="uq_tender_match_tender_business"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tender_id = Column(UUID(as_uuid=True), ForeignKey("tender.id", ondelete="CASCADE"), nullable=False)
+    customer_id = Column(UUID(as_uuid=True), ForeignKey("customer.id", ondelete="CASCADE"))
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"))
+    fit_score = Column(Integer, nullable=False)
+    confidence = Column(Integer, nullable=False)
+    recommendation = Column(Text, nullable=False)
+    reasoning = Column(Text)
+    qualification = Column(JSONB)
+    status = Column(Text, default="evaluated")
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
 
 class Digest(Base):
     __tablename__ = "digest"
@@ -73,4 +136,18 @@ class SubmissionJob(Base):
     status = Column(Text, default="pending")
     logs = Column(JSONB)
     submitted_at = Column(TIMESTAMP(timezone=True))
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_id = Column(Text)
+    actor_session_id = Column(Text)
+    action = Column(Text, nullable=False)
+    method = Column(Text, nullable=False)
+    path = Column(Text, nullable=False)
+    status_code = Column(Integer)
+    metadata_json = Column(JSONB)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
