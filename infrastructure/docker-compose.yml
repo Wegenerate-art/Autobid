@@ -41,6 +41,7 @@ services:
     volumes:
       - ../backend:/app
       - bid_documents:/data/bids
+      - tender_documents:/data/tenders
       - repair_packets:/data/repair-packets
     ports:
       - "8000:8000"
@@ -54,6 +55,7 @@ services:
       REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000}"
       BID_OUTPUT_DIR: "${BID_OUTPUT_DIR:-/data/bids}"
+      TENDER_DOCUMENT_DIR: "${TENDER_DOCUMENT_DIR:-/data/tenders}"
       REPAIR_PACKET_DIR: "${REPAIR_PACKET_DIR:-/data/repair-packets}"
       DASHBOARD_BASE_URL: "${DASHBOARD_BASE_URL:-http://localhost:3000}"
 
@@ -69,6 +71,7 @@ services:
     volumes:
       - ../backend:/app
       - bid_documents:/data/bids
+      - tender_documents:/data/tenders
       - repair_packets:/data/repair-packets
     depends_on:
       postgres:
@@ -81,6 +84,7 @@ services:
       DATABASE_URL: "${DATABASE_URL:-postgresql://autobid_user:autobid_pass@postgres:5432/autobid}"
       REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
       BID_OUTPUT_DIR: "${BID_OUTPUT_DIR:-/data/bids}"
+      TENDER_DOCUMENT_DIR: "${TENDER_DOCUMENT_DIR:-/data/tenders}"
       REPAIR_PACKET_DIR: "${REPAIR_PACKET_DIR:-/data/repair-packets}"
       DASHBOARD_BASE_URL: "${DASHBOARD_BASE_URL:-http://localhost:3000}"
     command: celery -A app.tasks.celery_app worker --loglevel=info
@@ -97,6 +101,7 @@ services:
     volumes:
       - ../backend:/app
       - bid_documents:/data/bids
+      - tender_documents:/data/tenders
       - repair_packets:/data/repair-packets
     depends_on:
       postgres:
@@ -109,6 +114,7 @@ services:
       DATABASE_URL: "${DATABASE_URL:-postgresql://autobid_user:autobid_pass@postgres:5432/autobid}"
       REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
       BID_OUTPUT_DIR: "${BID_OUTPUT_DIR:-/data/bids}"
+      TENDER_DOCUMENT_DIR: "${TENDER_DOCUMENT_DIR:-/data/tenders}"
       REPAIR_PACKET_DIR: "${REPAIR_PACKET_DIR:-/data/repair-packets}"
       DASHBOARD_BASE_URL: "${DASHBOARD_BASE_URL:-http://localhost:3000}"
     command: celery -A app.tasks.celery_app beat --loglevel=info
@@ -148,4 +154,5 @@ volumes:
   postgres_data:
   uptime-kuma-data:
   bid_documents:
+  tender_documents:
   repair_packets:

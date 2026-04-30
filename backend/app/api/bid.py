@@ -1,14 +1,19 @@
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app import models
 from uuid import UUID
-from app.services.claude import call_claude_text
-from app.services.documents import write_bid_docx, write_bid_pdf
+from app.services.bids import generate_bid_draft
+from app.services.documents import write_bid_pdf
 
 router = APIRouter()
+
+
+class BidGenerateRequest(BaseModel):
+    override_reason: str | None = None
 
 
 def _number_or_none(value):
@@ -20,20 +25,23 @@ def _number_or_none(value):
         return None
 
 
-def _bid_financials(bid: models.Bid, customer: models.Customer | None):
+def _bid_financials(bid: models.Bid, business: models.Business | None):
     kalkulation = bid.kalkulation or {}
     hourly_rate = kalkulation.get("stundensatz_eur")
     margin = kalkulation.get("marge_prozent")
     return {
-        "hourly_rate_eur": _number_or_none(hourly_rate if hourly_rate is not None else getattr(customer, "stundensatz_eur", None)),
-        "margin_percent": _number_or_none(margin if margin is not None else getattr(customer, "marge_prozent", None)),
+        "hourly_rate_eur": _number_or_none(hourly_rate if hourly_rate is not None else getattr(business, "stundensatz_eur", None)),
+        "margin_percent": _number_or_none(margin if margin is not None else getattr(business, "marge_prozent", None)),
     }
 
 
-def _serialize_bid(bid: models.Bid, tender: models.Tender | None, customer: models.Customer | None, include_text: bool = False):
+def _serialize_bid(bid: models.Bid, tender: models.Tender | None, business: models.Business | None, include_text: bool = False):
+    kalkulation = bid.kalkulation or {}
     payload = {
         "id": str(bid.id),
         "tender_id": str(bid.tender_id),
+        "business_id": str(bid.business_id) if bid.business_id else None,
+        "business": business.name if business else None,
         "tender_title": tender.title if tender else None,
         "tender_external_id": tender.external_id if tender else None,
         "status": bid.status,
@@ -42,7 +50,11 @@ def _serialize_bid(bid: models.Bid, tender: models.Tender | None, customer: mode
         "download_url": f"/bids/{bid.id}/download" if bid.docx_path else None,
         "pdf_download_url": f"/bids/{bid.id}/download.pdf" if bid.generated_text else None,
         "created_at": bid.created_at.isoformat() if bid.created_at else None,
-        **_bid_financials(bid, customer),
+        "recommendation": kalkulation.get("recommendation"),
+        "qualification": kalkulation.get("qualification_snapshot"),
+        "override_used": bool(kalkulation.get("override_used")),
+        "override_reason": kalkulation.get("override_reason"),
+        **_bid_financials(bid, business),
     }
     if include_text:
         payload["bid_text"] = bid.generated_text
@@ -50,88 +62,41 @@ def _serialize_bid(bid: models.Bid, tender: models.Tender | None, customer: mode
 
 
 @router.post("/ai/generate-bid/{tender_id}")
-async def generate_bid(tender_id: UUID, db: Session = Depends(get_db)):
-    tender = db.query(models.Tender).filter(
-        models.Tender.id == tender_id
-    ).first()
-    if not tender:
-        raise HTTPException(status_code=404, detail="Tender not found")
-
-    customer = db.query(models.Customer).first()
-    if not customer:
-        raise HTTPException(status_code=404, detail="No customer profile found")
-
-    prompt = f"""You are a professional bid writer for {customer.name}, 
-a company specialising in {customer.branche} based in {customer.region}.
-
-Write a professional bid response for the following public tender:
-
-Tender Title: {tender.title}
-Procuring Entity: {tender.vergabestelle or 'Unknown'}
-Tender Reference: {tender.external_id}
-Tender URL: {tender.url or 'N/A'}
-
-Company Profile:
-- Name: {customer.name}
-- Specialisation: {customer.branche}
-- Region: {customer.region}
-- CPV expertise: {', '.join(customer.cpv_codes or [])}
-- Hourly rate: EUR {customer.stundensatz_eur}
-- Tone: {customer.tonalitaet}
-
-Write a complete bid response with these sections:
-1. Executive Summary (2-3 sentences introducing the company and intent)
-2. Understanding of Requirements (2-3 sentences showing comprehension of what is needed)
-3. Proposed Approach (3-4 sentences describing how the company would deliver)
-4. Why {customer.name} (2-3 sentences on unique qualifications)
-5. Proposed Timeline (3-4 bullet points with realistic milestones)
-6. Closing Statement (1-2 sentences)
-
-Tone: {customer.tonalitaet}
-Language: English
-Format: Professional bid document, no markdown, plain text with section headers."""
-
-    bid_text = await call_claude_text(prompt, max_tokens=1500)
-
-    # Save bid to database
-    db_bid = models.Bid(
-        tender_id=tender.id,
-        status="draft",
-        generated_text=bid_text,
-        kalkulation={
-            "stundensatz_eur": float(customer.stundensatz_eur or 0),
-            "marge_prozent": float(customer.marge_prozent or 0),
-        }
+async def generate_bid(tender_id: UUID):
+    raise HTTPException(
+        status_code=410,
+        detail="Use POST /businesses/{business_id}/generate-bid/{tender_id} for business-scoped bid generation.",
     )
-    db.add(db_bid)
-    db.commit()
-    db.refresh(db_bid)
 
-    docx_path, docx_filename = write_bid_docx(db_bid.id, tender.title, customer.name, bid_text)
-    pdf_path, _pdf_filename = write_bid_pdf(db_bid.id, tender.title, customer.name, bid_text)
-    db_bid.docx_path = docx_path
-    db_bid.docx_filename = docx_filename
-    db_bid.pdf_path = pdf_path
 
-    # Update tender status
-    tender.status = "bid_generated"
-    db.commit()
-    db.refresh(db_bid)
+async def generate_bid_for_business(
+    tender: models.Tender,
+    business: models.Business,
+    db: Session,
+    override_reason: str | None = None,
+):
+    db_bid = await generate_bid_draft(db, tender, business, override_reason=override_reason)
+    kalkulation = db_bid.kalkulation or {}
 
     return {
         "bid_id": str(db_bid.id),
-        "tender_id": str(tender_id),
+        "tender_id": str(tender.id),
         "tender_title": tender.title,
         "tender_external_id": tender.external_id,
-        "customer": customer.name,
+        "business_id": str(business.id),
+        "business": business.name,
         "status": "draft",
         "match_score": tender.match_score,
-        "hourly_rate_eur": float(customer.stundensatz_eur or 0),
-        "margin_percent": float(customer.marge_prozent or 0),
-        "bid_text": bid_text,
-        "docx_filename": docx_filename,
+        "hourly_rate_eur": float(business.stundensatz_eur or 0),
+        "margin_percent": float(business.marge_prozent or 0),
+        "bid_text": db_bid.generated_text,
+        "docx_filename": db_bid.docx_filename,
         "download_url": f"/bids/{db_bid.id}/download",
         "pdf_download_url": f"/bids/{db_bid.id}/download.pdf",
+        "recommendation": kalkulation.get("recommendation"),
+        "qualification": kalkulation.get("qualification_snapshot"),
+        "override_used": bool(kalkulation.get("override_used")),
+        "override_reason": kalkulation.get("override_reason"),
     }
 
 
@@ -143,9 +108,13 @@ def list_bids(db: Session = Depends(get_db)):
         tender.id: tender
         for tender in db.query(models.Tender).filter(models.Tender.id.in_(tender_ids)).all()
     } if tender_ids else {}
-    customer = db.query(models.Customer).first()
+    business_ids = [bid.business_id for bid in bids if bid.business_id]
+    businesses = {
+        business.id: business
+        for business in db.query(models.Business).filter(models.Business.id.in_(business_ids)).all()
+    } if business_ids else {}
     return {
-        "bids": [_serialize_bid(bid, tenders.get(bid.tender_id), customer) for bid in bids]
+        "bids": [_serialize_bid(bid, tenders.get(bid.tender_id), businesses.get(bid.business_id)) for bid in bids]
     }
 
 
@@ -155,8 +124,8 @@ def get_bid(bid_id: UUID, db: Session = Depends(get_db)):
     if not bid:
         raise HTTPException(status_code=404, detail="Bid not found")
     tender = db.query(models.Tender).filter(models.Tender.id == bid.tender_id).first()
-    customer = db.query(models.Customer).first()
-    return _serialize_bid(bid, tender, customer, include_text=True)
+    business = db.query(models.Business).filter(models.Business.id == bid.business_id).first() if bid.business_id else None
+    return _serialize_bid(bid, tender, business, include_text=True)
 
 
 @router.get("/bids/{bid_id}/download")
@@ -181,13 +150,13 @@ def download_bid_pdf(bid_id: UUID, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Bid PDF source not found")
 
     tender = db.query(models.Tender).filter(models.Tender.id == bid.tender_id).first()
-    customer = db.query(models.Customer).first()
+    business = db.query(models.Business).filter(models.Business.id == bid.business_id).first() if bid.business_id else None
     tender_title = tender.title if tender else "Bid"
-    customer_name = customer.name if customer else "AutoBid"
+    business_name = business.name if business else "AutoBid"
 
     path = Path(bid.pdf_path) if bid.pdf_path else None
     if not path or not path.exists():
-        pdf_path, _filename = write_bid_pdf(bid.id, tender_title, customer_name, bid.generated_text)
+        pdf_path, _filename = write_bid_pdf(bid.id, tender_title, business_name, bid.generated_text)
         bid.pdf_path = pdf_path
         db.commit()
         path = Path(pdf_path)
@@ -197,3 +166,4 @@ def download_bid_pdf(bid_id: UUID, db: Session = Depends(get_db)):
         media_type="application/pdf",
         filename=path.name,
     )
+

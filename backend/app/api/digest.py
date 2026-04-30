@@ -21,6 +21,18 @@ def digest_summary(db: Session = Depends(get_db)):
             }
             for tender in data["top_tenders"]
         ],
+        "top_matches": [
+            {
+                "id": str(match.id),
+                "tender_id": str(match.tender_id),
+                "business_id": str(match.business_id) if match.business_id else None,
+                "fit_score": match.fit_score,
+                "confidence": match.confidence,
+                "recommendation": match.recommendation,
+                "status": match.status,
+            }
+            for match in data["top_matches"]
+        ],
         "new_tender_count": len(data["new_tenders"]),
         "deadline_count": len(data["deadline_tenders"]),
         "pipeline": data["pipeline"],

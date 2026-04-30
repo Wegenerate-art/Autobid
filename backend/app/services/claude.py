@@ -4,21 +4,37 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
+from app.config import get_settings
 
-DEFAULT_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-20250514")
+
+TASK_MODELS = {
+    "parse": "anthropic_parse_model",
+    "match": "anthropic_match_model",
+    "bid_generation": "anthropic_bid_model",
+    "filter": "anthropic_filter_model",
+}
 
 
-async def call_claude_text(prompt: str, max_tokens: int = 1000) -> str:
+def resolve_model(task: str | None = None, model: str | None = None) -> str:
+    if model:
+        return model
+    settings = get_settings()
+    if task and task in TASK_MODELS:
+        return str(getattr(settings, TASK_MODELS[task]))
+    return settings.anthropic_default_model
+
+
+async def call_claude_text(prompt: str, max_tokens: int = 1000, *, task: str | None = None, model: str | None = None) -> str:
     api_key = os.getenv("ANTHROPIC_API_KEY", "")
     if not api_key:
         raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is not configured")
 
-    base_url = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
+    base_url = os.getenv("ANTHROPIC_BASE_URL", "https://eu.api.anthropic.com").rstrip("/")
     timeout_seconds = float(os.getenv("ANTHROPIC_TIMEOUT_SECONDS", "60"))
     retries = int(os.getenv("ANTHROPIC_RETRIES", "2"))
 
     payload: dict[str, Any] = {
-        "model": DEFAULT_MODEL,
+        "model": resolve_model(task=task, model=model),
         "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": prompt}],
     }

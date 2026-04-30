@@ -24,6 +24,13 @@ def collect_digest_data(db: Session) -> dict:
         .limit(3)
         .all()
     )
+    top_matches = (
+        db.query(models.TenderMatch)
+        .filter(models.TenderMatch.recommendation == "PURSUE")
+        .order_by(models.TenderMatch.fit_score.desc(), models.TenderMatch.confidence.desc())
+        .limit(5)
+        .all()
+    )
     new_tenders = (
         db.query(models.Tender)
         .filter(models.Tender.created_at >= since)
@@ -44,6 +51,7 @@ def collect_digest_data(db: Session) -> dict:
     }
     return {
         "top_tenders": top_tenders,
+        "top_matches": top_matches,
         "new_tenders": new_tenders,
         "deadline_tenders": deadline_tenders,
         "pipeline": pipeline,
@@ -60,6 +68,10 @@ def render_digest_html(data: dict) -> str:
         )
 
     top = "".join(tender_item(t) for t in data["top_tenders"]) or "<li>No high-match tenders today.</li>"
+    match_lines = "".join(
+        f"<li>{match.fit_score}/100 · {match.recommendation} · {match.status}</li>"
+        for match in data.get("top_matches", [])
+    ) or "<li>No client-specific matches yet.</li>"
     new = "".join(tender_item(t) for t in data["new_tenders"]) or "<li>No new tenders in the last 24 hours.</li>"
     deadlines = "".join(tender_item(t) for t in data["deadline_tenders"]) or "<li>No deadlines in the next 72 hours.</li>"
     pipeline = "".join(
@@ -70,6 +82,7 @@ def render_digest_html(data: dict) -> str:
       <body style="font-family: Arial, sans-serif; color: #111827;">
         <h1>AutoBid Daily Digest</h1>
         <h2>Top Matches</h2><ol>{top}</ol>
+        <h2>Client-Specific ADK Matches</h2><ol>{match_lines}</ol>
         <h2>New Tenders</h2><ul>{new}</ul>
         <h2>Deadlines In The Next 72 Hours</h2><ul>{deadlines}</ul>
         <h2>Pipeline</h2><ul>{pipeline}</ul>
@@ -82,6 +95,8 @@ def render_digest_html(data: dict) -> str:
 def render_digest_text(data: dict) -> str:
     lines = ["AutoBid Daily Digest", "", "Top Matches:"]
     lines.extend(f"- {t.title} ({t.match_score or 'not scored'})" for t in data["top_tenders"])
+    lines.extend(["", "Client-Specific ADK Matches:"])
+    lines.extend(f"- {m.fit_score}/100 {m.recommendation} {m.status}" for m in data.get("top_matches", []))
     lines.extend(["", "New Tenders:"])
     lines.extend(f"- {t.title}" for t in data["new_tenders"])
     lines.extend(["", "Deadlines In The Next 72 Hours:"])
