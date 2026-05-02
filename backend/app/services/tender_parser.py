@@ -118,7 +118,7 @@ def _deadline(value: Any) -> str | None:
 
 
 def _language(portal_id: str | None, raw_data: dict[str, Any], url: str | None, existing: Any = None) -> str | None:
-    explicit = _text(existing) or _find_first(raw_data, {"language", "languages", "notice_language", "submission_language"})
+    explicit = _text(existing) or _find_first(raw_data, {"language", "languages", "notice_language", "submission_language", "notice-language"})
     if explicit:
         return explicit
     if (portal_id or "").lower() == "bund":
@@ -149,25 +149,36 @@ def build_parsed_data(
         + _as_list(cpv_code)
         + _find_cpv_codes(raw)
     )
+    buyer = _text(existing.get("buyer")) or vergabestelle or _find_first(
+        raw,
+        {"buyer", "vergabestelle", "auftraggeber", "contracting_authority", "organisation_name_buyer", "organisation-name-buyer"},
+    )
     contract_value = _number(
         existing.get("contract_value_eur")
         or existing.get("volumen_eur")
         or volumen_eur
-        or _find_first(raw, {"contract_value", "contract_value_eur", "estimated_value", "value", "volumen_eur"})
+        or _find_first(raw, {"contract_value", "contract_value_eur", "estimated_value", "estimated-value", "value", "volumen_eur", "auftragswert"})
     )
-    parsed_deadline = _deadline(existing.get("deadline") or deadline or _find_first(raw, {"deadline", "submission_deadline", "date_limit", "receipt_deadline"}))
+    parsed_deadline = _deadline(
+        existing.get("deadline")
+        or deadline
+        or _find_first(raw, {"deadline", "submission_deadline", "date_limit", "receipt_deadline", "angebotsfrist"})
+    )
     description = (
         _text(existing.get("description"))
-        or _find_first(raw, {"description", "short_description", "BT-24-Lot", "BT24Lot", "summary"})
+        or _find_first(raw, {"description", "short_description", "detail_text", "BT-24-Lot", "BT24Lot", "summary"})
     )
-    region = _text(existing.get("region")) or _find_first(raw, {"region", "regions", "country", "location", "place_of_performance", "place"})
+    region = _text(existing.get("region")) or _find_first(
+        raw,
+        {"region", "regions", "country", "location", "place_of_performance", "place", "erfuellungsort", "erfüllungsort"},
+    )
     location = _text(existing.get("location")) or region
 
     return {
         "external_id": external_id,
         "portal_id": portal_id,
         "title": title,
-        "buyer": vergabestelle,
+        "buyer": buyer or None,
         "description": description or None,
         "cpv_codes": cpv_codes,
         "deadline": parsed_deadline,
