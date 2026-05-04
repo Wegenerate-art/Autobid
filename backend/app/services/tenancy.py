@@ -59,13 +59,19 @@ def has_any_role(db: Session, auth: AuthContext | None, min_role: str = "member"
     return any(ROLE_RANK.get(membership.role, -1) >= min_rank for membership in memberships)
 
 
+def require_any_role(db: Session, auth: AuthContext | None, min_role: str = "admin") -> None:
+    if has_any_role(db, auth, min_role=min_role):
+        return
+    raise HTTPException(status_code=403, detail=f"{min_role.title()} access is required")
+
+
 def can_create_business(db: Session, auth: AuthContext | None) -> bool:
     return has_any_role(db, auth, min_role="admin")
 
 
 def require_role(db: Session, auth: AuthContext | None, business_id: UUID | None, min_role: str = "member") -> None:
     if business_id is None:
-        return
+        raise HTTPException(status_code=404, detail="Business not found")
     if not auth or auth.user_id == "dev-anonymous":
         return
     first_membership = db.query(models.BusinessMembership).first()
