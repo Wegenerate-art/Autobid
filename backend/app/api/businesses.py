@@ -11,7 +11,13 @@ from app.api.bid import BidGenerateRequest, generate_bid_for_business as generat
 from app.database import get_db
 from app.security import AuthContext, require_user
 from app.services.audit import add_domain_event
-from app.services.tenancy import authorize_business_access, create_owner_membership, scope_business_query
+from app.services.tenancy import (
+    authorize_business_access,
+    can_create_business,
+    create_owner_membership,
+    require_role,
+    scope_business_query,
+)
 
 router = APIRouter()
 
@@ -142,6 +148,10 @@ def get_businesses(db: Session = Depends(get_db), auth: AuthContext = Depends(re
 
 @router.post("/businesses")
 def create_business(payload: BusinessCreate, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    active_auth = _auth_or_none(auth)
+    if active_auth and not can_create_business(db, active_auth):
+        raise HTTPException(status_code=403, detail="Only owners or admins can create businesses")
+
     business = models.Business(
         name=payload.name,
         branche=payload.branche,
@@ -164,7 +174,7 @@ def create_business(payload: BusinessCreate, db: Session = Depends(get_db), auth
     db.add(business)
     if hasattr(db, "flush"):
         db.flush()
-        create_owner_membership(db, _auth_or_none(auth), business.id)
+        create_owner_membership(db, active_auth, business.id)
     db.commit()
     db.refresh(business)
     return _serialize_business(business)
@@ -183,6 +193,7 @@ def update_business(
     auth: AuthContext = Depends(require_user),
 ):
     business = _get_business_or_404(db, business_id, auth)
+    require_role(db, _auth_or_none(auth), business.id, min_role="admin")
     for field, value in payload.model_dump(exclude_unset=True).items():
         if isinstance(value, list):
             value = [item.model_dump(exclude_none=True) if isinstance(item, BaseModel) else item for item in value]

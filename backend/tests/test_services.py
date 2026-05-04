@@ -17,6 +17,7 @@ from app.api import businesses as business_api
 from app.api import customers as customer_api
 from app.api import ai as ai_api
 from app.api import bid as bid_api
+from app.api import tenders as tender_api
 from app.api.ai import validate_analysis_payload
 from app import models
 from app.adk import workflows
@@ -429,6 +430,65 @@ def test_business_crud_uses_business_model():
     assert listed["businesses"][0]["id"] == created["id"]
 
 
+def test_business_creation_requires_admin_after_bootstrap():
+    from app.security import AuthContext
+
+    business_id = uuid4()
+    auth = AuthContext(user_id="user_member", session_id=None, claims={})
+    membership = SimpleNamespace(business_id=business_id, actor_id="user_member", role="member")
+
+    class MembershipQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return membership
+
+        def all(self):
+            return [membership]
+
+    class MembershipSession:
+        def query(self, model):
+            return MembershipQuery()
+
+    with pytest.raises(HTTPException) as exc:
+        business_api.create_business(
+            business_api.BusinessCreate(name="Blocked GmbH", branche="IT", region="Germany"),
+            db=MembershipSession(),
+            auth=auth,
+        )
+
+    assert exc.value.status_code == 403
+
+
+def test_require_role_rejects_member_for_admin_action():
+    from app.security import AuthContext
+    from app.services.tenancy import require_role
+
+    business_id = uuid4()
+    auth = AuthContext(user_id="user_member", session_id=None, claims={})
+    membership = SimpleNamespace(business_id=business_id, actor_id="user_member", role="member")
+
+    class MembershipQuery:
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return membership
+
+        def all(self):
+            return [membership]
+
+    class MembershipSession:
+        def query(self, model):
+            return MembershipQuery()
+
+    with pytest.raises(HTTPException) as exc:
+        require_role(MembershipSession(), auth, business_id, min_role="admin")
+
+    assert exc.value.status_code == 404
+
+
 def test_business_profile_accepts_and_serializes_structured_qualification_data():
     db = FakeSession()
 
@@ -726,6 +786,30 @@ def test_legacy_ai_routes_return_gone():
 
     assert analysis_exc.value.status_code == 410
     assert bid_exc.value.status_code == 410
+
+
+def test_tenders_remain_visible_before_matches_exist():
+    from app.security import AuthContext
+
+    tender = SimpleNamespace(
+        id=uuid4(),
+        title="Fresh tender",
+        vergabestelle="Buyer",
+        status="new",
+        match_score=None,
+        deadline=None,
+        created_at=None,
+        cpv_code="72200000",
+        volumen_eur=None,
+        parsed_data={},
+    )
+    db = FakeSession()
+    db.tenders = [tender]
+    auth = AuthContext(user_id="user_owner", session_id=None, claims={})
+
+    result = tender_api.get_tenders(db=db, auth=auth)
+
+    assert result["tenders"][0]["id"] == str(tender.id)
 
 
 def test_business_generate_bid_route_delegates_without_name_collision(monkeypatch):
@@ -1070,6 +1154,42 @@ def test_document_url_extractors_and_safe_filenames():
     )
     assert attachments == ["https://service.bund.de/files/spec.pdf"]
     assert safe_document_filename("https://example.test/files/My Spec (Final).pdf?x=1") == "My-Spec-Final-.pdf"
+
+
+def test_can_fetch_url_async_offloads_sync_policy(monkeypatch):
+    from app.services import scraper_policy
+
+    calls = []
+
+    def fake_can_fetch_url(url, user_agent=scraper_policy.SCRAPER_USER_AGENT):
+        calls.append((url, user_agent))
+        return True
+
+    monkeypatch.setattr(scraper_policy, "can_fetch_url", fake_can_fetch_url)
+
+    assert asyncio.run(scraper_policy.can_fetch_url_async("https://example.test/spec.pdf")) is True
+    assert calls == [("https://example.test/spec.pdf", scraper_policy.SCRAPER_USER_AGENT)]
+
+
+def test_jwks_connection_error_returns_503(monkeypatch):
+    from fastapi.security import HTTPAuthorizationCredentials
+    from jwt import PyJWKClientConnectionError
+    from app import security
+
+    async def fake_bearer_scheme(_request):
+        return HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
+
+    def fake_decode(_token):
+        raise PyJWKClientConnectionError("jwks unavailable")
+
+    request = SimpleNamespace(state=SimpleNamespace(), cookies={})
+    monkeypatch.setattr(security, "bearer_scheme", fake_bearer_scheme)
+    monkeypatch.setattr(security, "_decode_clerk_token", fake_decode)
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(security.require_user(request))
+
+    assert exc.value.status_code == 503
 
 
 def test_seed_business_skips_existing_profile_without_force(monkeypatch):

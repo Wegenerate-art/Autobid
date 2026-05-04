@@ -1,7 +1,11 @@
 import os
+import logging
 
 from app import models
 from app.database import SessionLocal
+
+
+logger = logging.getLogger(__name__)
 
 
 def _split_csv(value: str | None) -> list[str]:
@@ -26,6 +30,8 @@ def seed_business() -> dict:
         force = _truthy(os.getenv("CUSTOMER_SEED_FORCE"))
         if business and not force:
             return {"business_id": str(business.id), "name": business.name, "skipped": True}
+        if business and force:
+            logger.warning("CUSTOMER_SEED_FORCE: overwriting existing business %s", business.id)
         if not business:
             business = models.Business(name=name, branche=branche, region=region)
             db.add(business)

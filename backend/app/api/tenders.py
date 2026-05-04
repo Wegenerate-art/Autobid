@@ -91,34 +91,33 @@ def _auth_or_none(auth: AuthContext | object | None) -> AuthContext | None:
     return auth if isinstance(auth, AuthContext) else None
 
 
-def _visible_tender_ids(db: Session, auth: AuthContext | None) -> list[UUID] | None:
+def _authorize_tender_document_access(db: Session, auth: AuthContext | object | None, tender_id: UUID) -> None:
     business_ids = visible_business_ids(db, auth)
     if business_ids is None:
-        return None
-    if not business_ids:
-        return []
-    matches = (
+        return
+    has_business_specific_match = (
         db.query(models.TenderMatch)
-        .filter(models.TenderMatch.business_id.in_(business_ids))
-        .all()
+        .filter(models.TenderMatch.tender_id == tender_id)
+        .first()
     )
-    return list({match.tender_id for match in matches})
-
-
-def _authorize_tender_access(db: Session, auth: AuthContext | object | None, tender_id: UUID) -> None:
-    tender_ids = _visible_tender_ids(db, _auth_or_none(auth))
-    if tender_ids is not None and tender_id not in tender_ids:
+    if not has_business_specific_match:
+        return
+    if not business_ids:
+        raise HTTPException(status_code=404, detail="Tender not found")
+    allowed_match = (
+        db.query(models.TenderMatch)
+        .filter(
+            models.TenderMatch.tender_id == tender_id,
+            models.TenderMatch.business_id.in_(business_ids),
+        )
+        .first()
+    )
+    if not allowed_match:
         raise HTTPException(status_code=404, detail="Tender not found")
 
 @router.get("/tenders")
 def get_tenders(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
-    query = db.query(models.Tender)
-    tender_ids = _visible_tender_ids(db, _auth_or_none(auth))
-    if tender_ids is not None:
-        if not tender_ids:
-            return {"tenders": []}
-        query = query.filter(models.Tender.id.in_(tender_ids))
-    tenders = query.all()
+    tenders = db.query(models.Tender).all()
     return {
         "tenders": [_serialize_tender(t) for t in tenders]
     }
@@ -156,7 +155,6 @@ def create_tender(tender: TenderCreate, db: Session = Depends(get_db)):
 
 @router.get("/tenders/{tender_id}")
 def get_tender(tender_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
-    _authorize_tender_access(db, auth, tender_id)
     tender = db.query(models.Tender).filter(
         models.Tender.id == tender_id
     ).first()
@@ -167,7 +165,7 @@ def get_tender(tender_id: UUID, db: Session = Depends(get_db), auth: AuthContext
 
 @router.get("/tenders/{tender_id}/documents")
 def list_tender_documents(tender_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
-    _authorize_tender_access(db, auth, tender_id)
+    _authorize_tender_document_access(db, _auth_or_none(auth), tender_id)
     tender = db.query(models.Tender).filter(models.Tender.id == tender_id).first()
     if not tender:
         raise HTTPException(status_code=404, detail="Tender not found")
@@ -187,7 +185,7 @@ def download_tender_document(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
-    _authorize_tender_access(db, auth, tender_id)
+    _authorize_tender_document_access(db, _auth_or_none(auth), tender_id)
     document = (
         db.query(models.TenderDocument)
         .filter(models.TenderDocument.id == document_id, models.TenderDocument.tender_id == tender_id)
@@ -212,7 +210,6 @@ def update_tender_status(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
-    _authorize_tender_access(db, auth, tender_id)
     allowed = {"new", "reviewed", "bid_generated", "submitted", "won", "lost"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid tender status")

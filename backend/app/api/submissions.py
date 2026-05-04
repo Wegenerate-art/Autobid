@@ -8,6 +8,7 @@ from app.database import get_db
 from app.security import AuthContext, require_user
 from app.services.audit import add_domain_event
 from app.services.submission import run_submission_dry_run
+from app.services.tenancy import authorize_business_access, require_role, visible_business_ids
 
 router = APIRouter()
 
@@ -18,6 +19,9 @@ async def dry_run_submission(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_user),
 ):
+    bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
+    authorize_business_access(db, auth, bid.business_id if bid else None)
+    require_role(db, auth, bid.business_id if bid else None, min_role="admin")
     job = await run_submission_dry_run(db, bid_id)
     add_domain_event(
         db,
@@ -33,8 +37,15 @@ async def dry_run_submission(
 
 
 @router.get("/submissions")
-def list_submissions(db: Session = Depends(get_db)):
-    jobs = db.query(models.SubmissionJob).order_by(models.SubmissionJob.created_at.desc()).limit(50).all()
+def list_submissions(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    query = db.query(models.SubmissionJob)
+    business_ids = visible_business_ids(db, auth)
+    if business_ids is not None:
+        if not business_ids:
+            return {"submissions": []}
+        scoped_bid_ids = db.query(models.Bid.id).filter(models.Bid.business_id.in_(business_ids)).subquery()
+        query = query.filter(models.SubmissionJob.bid_id.in_(scoped_bid_ids))
+    jobs = query.order_by(models.SubmissionJob.created_at.desc()).limit(50).all()
     return {
         "submissions": [
             {
