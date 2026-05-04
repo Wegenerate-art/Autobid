@@ -1,4 +1,4 @@
-from sqlalchemy import Column, ForeignKey, Integer, Numeric, Text, TIMESTAMP, ARRAY, UniqueConstraint
+from sqlalchemy import Column, ForeignKey, Index, Integer, Numeric, Text, TIMESTAMP, ARRAY, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -46,6 +46,21 @@ class Business(Base):
     required_licenses = Column(JSONB)
     no_bid_rules = Column(JSONB)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+class BusinessMembership(Base):
+    __tablename__ = "business_membership"
+    __table_args__ = (
+        UniqueConstraint("business_id", "actor_id", name="uq_business_membership_business_actor"),
+        Index("ix_business_membership_actor", "actor_id"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), nullable=False)
+    actor_id = Column(Text, nullable=False)
+    role = Column(Text, nullable=False, default="member")
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
 
 class Tender(Base):
     __tablename__ = "tender"
@@ -141,6 +156,10 @@ class SubmissionJob(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("ix_audit_log_actor_id_created", "actor_id", "created_at"),
+        Index("ix_audit_log_action_created", "action", "created_at"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     actor_id = Column(Text)

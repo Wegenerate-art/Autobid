@@ -6,14 +6,20 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app import models
 from uuid import UUID
+from app.security import AuthContext, require_user
 from app.services.bids import generate_bid_draft
 from app.services.documents import write_bid_pdf
+from app.services.tenancy import authorize_business_access, visible_business_ids
 
 router = APIRouter()
 
 
 class BidGenerateRequest(BaseModel):
     override_reason: str | None = None
+
+
+def _auth_or_none(auth: AuthContext | object | None) -> AuthContext | None:
+    return auth if isinstance(auth, AuthContext) else None
 
 
 def _number_or_none(value):
@@ -101,8 +107,14 @@ async def generate_bid_for_business(
 
 
 @router.get("/bids")
-def list_bids(db: Session = Depends(get_db)):
-    bids = db.query(models.Bid).order_by(models.Bid.created_at.desc()).all()
+def list_bids(db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
+    query = db.query(models.Bid)
+    business_ids = visible_business_ids(db, _auth_or_none(auth))
+    if business_ids is not None:
+        if not business_ids:
+            return {"bids": []}
+        query = query.filter(models.Bid.business_id.in_(business_ids))
+    bids = query.order_by(models.Bid.created_at.desc()).all()
     tender_ids = [bid.tender_id for bid in bids]
     tenders = {
         tender.id: tender
@@ -119,20 +131,22 @@ def list_bids(db: Session = Depends(get_db)):
 
 
 @router.get("/bids/{bid_id}")
-def get_bid(bid_id: UUID, db: Session = Depends(get_db)):
+def get_bid(bid_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
     bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
     if not bid:
         raise HTTPException(status_code=404, detail="Bid not found")
+    authorize_business_access(db, _auth_or_none(auth), bid.business_id)
     tender = db.query(models.Tender).filter(models.Tender.id == bid.tender_id).first()
     business = db.query(models.Business).filter(models.Business.id == bid.business_id).first() if bid.business_id else None
     return _serialize_bid(bid, tender, business, include_text=True)
 
 
 @router.get("/bids/{bid_id}/download")
-def download_bid(bid_id: UUID, db: Session = Depends(get_db)):
+def download_bid(bid_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
     bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
     if not bid or not bid.docx_path:
         raise HTTPException(status_code=404, detail="Bid document not found")
+    authorize_business_access(db, _auth_or_none(auth), bid.business_id)
     path = Path(bid.docx_path)
     if not path.exists():
         raise HTTPException(status_code=404, detail="Bid document file is missing")
@@ -144,10 +158,11 @@ def download_bid(bid_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/bids/{bid_id}/download.pdf")
-def download_bid_pdf(bid_id: UUID, db: Session = Depends(get_db)):
+def download_bid_pdf(bid_id: UUID, db: Session = Depends(get_db), auth: AuthContext = Depends(require_user)):
     bid = db.query(models.Bid).filter(models.Bid.id == bid_id).first()
     if not bid or not bid.generated_text:
         raise HTTPException(status_code=404, detail="Bid PDF source not found")
+    authorize_business_access(db, _auth_or_none(auth), bid.business_id)
 
     tender = db.query(models.Tender).filter(models.Tender.id == bid.tender_id).first()
     business = db.query(models.Business).filter(models.Business.id == bid.business_id).first() if bid.business_id else None
@@ -166,4 +181,3 @@ def download_bid_pdf(bid_id: UUID, db: Session = Depends(get_db)):
         media_type="application/pdf",
         filename=path.name,
     )
-

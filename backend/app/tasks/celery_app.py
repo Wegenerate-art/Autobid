@@ -20,6 +20,10 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.tasks.send_daily_digest_task",
         "schedule": crontab(hour=7, minute=0),  # Every day at 7:00 AM
     },
+    "prune-audit-log": {
+        "task": "app.tasks.tasks.prune_audit_log",
+        "schedule": crontab(hour=3, minute=15),
+    },
 }
 
 celery_app.conf.timezone = "Europe/Berlin"

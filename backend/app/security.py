@@ -22,7 +22,7 @@ class AuthContext:
 
 def _jwks_client(url: str) -> PyJWKClient:
     if url not in _jwks_clients:
-        _jwks_clients[url] = PyJWKClient(url)
+        _jwks_clients[url] = PyJWKClient(url, cache_keys=True, lifespan=300, max_cached_keys=16)
     return _jwks_clients[url]
 
 
@@ -62,6 +62,10 @@ def _decode_clerk_token(token: str) -> dict[str, Any]:
 
 
 async def require_user(request: Request) -> AuthContext:
+    cached_context = getattr(request.state, "auth", None)
+    if isinstance(cached_context, AuthContext):
+        return cached_context
+
     settings = get_settings()
     credentials = await bearer_scheme(request)
     token = _token_from_request(request, credentials)
