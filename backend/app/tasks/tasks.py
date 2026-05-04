@@ -4,6 +4,8 @@ from app import models
 from app.scrapers.ted import TEDScraper
 from app.services.digest import send_daily_digest
 from app.services.self_healing import write_repair_packet
+from app.services.tender_documents import download_and_store_tender_documents
+from app.adk.workflows import draft_bids_for_pursue_matches, evaluate_tenders
 from datetime import datetime, timedelta
 import asyncio
 import logging
@@ -25,6 +27,7 @@ def run_ted_scraper():
 
         saved = 0
         skipped = 0
+        documents_saved = 0
         for tender in tenders:
             existing = db.query(models.Tender).filter(
                 models.Tender.external_id == tender.external_id
@@ -44,11 +47,13 @@ def run_ted_scraper():
                 raw_data=tender.raw_data
             )
             db.add(db_tender)
+            db.flush()
+            documents_saved += loop.run_until_complete(download_and_store_tender_documents(db, db_tender, scraper))
             saved += 1
 
         db.commit()
-        logger.info(f"Scraper complete: {saved} saved, {skipped} skipped")
-        return {"saved": saved, "skipped": skipped}
+        logger.info(f"Scraper complete: {saved} saved, {skipped} skipped, {documents_saved} documents saved")
+        return {"saved": saved, "skipped": skipped, "documents_saved": documents_saved}
     except Exception as e:
         logger.error(f"Scraper failed: {e}")
         write_repair_packet(
@@ -71,4 +76,25 @@ def send_daily_digest_task():
             write_repair_packet("daily-digest", result.get("error", "unknown digest failure"), result)
         return result
     finally:
+        db.close()
+
+
+@celery_app.task
+def run_adk_full_workflow():
+    logger.info("Starting ADK full workflow...")
+    db = SessionLocal()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        evaluation = evaluate_tenders(db)
+        drafts = loop.run_until_complete(draft_bids_for_pursue_matches(db))
+        result = {"evaluation": evaluation, "drafts": drafts, "real_submission_requires_approval": True}
+        logger.info(f"ADK full workflow complete: {result}")
+        return result
+    except Exception as e:
+        logger.error(f"ADK full workflow failed: {e}")
+        write_repair_packet("adk-full-workflow", str(e), {})
+        raise
+    finally:
+        loop.close()
         db.close()

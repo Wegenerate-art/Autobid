@@ -1,7 +1,9 @@
 import httpx
 from datetime import datetime
 from typing import List
+from urllib.parse import urlparse
 from app.scrapers.base import BaseScraper, TenderRaw
+from app.services.tender_documents import TenderDocumentAsset, safe_document_filename
 
 class TEDScraper(BaseScraper):
     portal_id = "ted"
@@ -86,4 +88,50 @@ class TEDScraper(BaseScraper):
         return tenders
 
     async def download_documents(self, tender_id: str) -> List[bytes]:
-        return []
+        if not tender_id.startswith("http"):
+            return []
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            response = await client.get(tender_id)
+            response.raise_for_status()
+            return [response.content]
+
+    def _document_urls(self, value) -> list[str]:
+        urls: list[str] = []
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if str(key).lower() in {"pdf", "document", "documents", "attachment", "attachments", "download"}:
+                    urls.extend(self._document_urls(item))
+                elif isinstance(item, str):
+                    urls.extend(self._document_urls(item))
+                else:
+                    urls.extend(self._document_urls(item))
+        elif isinstance(value, list):
+            for item in value:
+                urls.extend(self._document_urls(item))
+        elif isinstance(value, str) and value.startswith("http"):
+            parsed = urlparse(value)
+            path = parsed.path.lower()
+            if path.endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip")) or "/documents/" in path:
+                urls.append(value)
+        return list(dict.fromkeys(urls))
+
+    async def download_document_assets(self, raw_data: dict) -> list[TenderDocumentAsset]:
+        urls = self._document_urls(raw_data)
+        assets: list[TenderDocumentAsset] = []
+        headers = {"User-Agent": "AutoBid/1.0 (tender document fetcher)"}
+        async with httpx.AsyncClient(timeout=45, follow_redirects=True, headers=headers) as client:
+            for url in urls[:10]:
+                try:
+                    response = await client.get(url)
+                    response.raise_for_status()
+                except httpx.HTTPError:
+                    continue
+                assets.append(
+                    TenderDocumentAsset(
+                        content=response.content,
+                        filename=safe_document_filename(url, fallback="ted-document.bin"),
+                        source_url=url,
+                        content_type=response.headers.get("content-type"),
+                    )
+                )
+        return assets
